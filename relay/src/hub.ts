@@ -3,7 +3,8 @@ import type { RelayEnv } from "./env";
 
 /**
  * One instance per desktop id. Holds at most one hibernatable WebSocket (the
- * desktop daemon). Nothing is persisted; envelopes are forwarded and dropped.
+ * desktop daemon); relayed envelopes are forwarded and dropped. The only
+ * persisted data is the stash: encrypted envelopes, at most 16, for 120 s.
  */
 export const STASH_TTL_MS = 120_000;
 export const STASH_MAX = 16;

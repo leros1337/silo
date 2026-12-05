@@ -3,17 +3,37 @@
   "name": "silo-relay",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
-  "observability": { "enabled": true, "logs": { "enabled": true } },
+  // Public endpoint: Workers custom domain (creates/owns the DNS record).
+  "routes": [{ "pattern": "silo-relay.neechan.pro", "custom_domain": true }],
+  // Only the custom domain serves the relay; no *.workers.dev or preview URLs.
+  "workers_dev": false,
+  "preview_urls": false,
+  // Privacy (PROTOCOL.md §6.7): keep our own structured logs (ids + status only),
+  // but no per-request invocation logs (they record request metadata).
+  "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false } },
   "durable_objects": {
-    "bindings": [{ "name": "RELAY", "class_name": "RelayHub" }]
+    "bindings": [
+      // Per desktop: WebSocket + stash.
+      { "name": "RELAY", "class_name": "RelayHub" },
+      // Per phone id: registration (sig_pub, token, env, topic) + revocations.
+      { "name": "PHONES", "class_name": "PhoneRegistry" },
+      // Per hex SHA-256(APNs token): owning phone id (token uniqueness).
+      { "name": "TOKENS", "class_name": "TokenIndex" },
+      // Per "<limit>:<subject>": token bucket (PROTOCOL 6.6).
+      { "name": "LIMITS", "class_name": "Limiter" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayHub"] }],
-  // Per-IP limiter for the unauthenticated POST /v1/relay/{id}. Optional in code.
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["RelayHub"] },
+    { "tag": "v2", "new_sqlite_classes": ["PhoneRegistry", "TokenIndex", "Limiter"] }
+  ],
+  // Per-IP limiter for unauthenticated POST /v1/relay/{id} and GET .../stash/{id}
+  // (PROTOCOL 6.6: 60 / minute). Optional in code; LIMIT_UNAUTH_IP overrides it.
   "ratelimits": [
     {
       "name": "RELAY_LIMITER",
       "namespace_id": "1001",
-      "simple": { "limit": 30, "period": 60 }
+      "simple": { "limit": 60, "period": 60 }
     }
   ]
 }

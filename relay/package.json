@@ -1,4 +1,6 @@
 {
+  "name": "silo-relay",
+  "version": "0.2.0",
   "dependencies": {},
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.3",
@@ -7,7 +9,6 @@
     "vitest": "^5.1.2",
     "wrangler": "^4.171.0"
   },
-  "name": "silo-relay",
   "private": true,
   "type": "module",
   "scripts": {

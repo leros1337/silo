@@ -1,11 +1,12 @@
-import type { RelayEnv } from "./env";
+import type { ApnsConfig } from "./config";
 import type { Envelope } from "./envelope";
+import type { ApnsEnvironment } from "./phones";
 import { HttpError, b64uEncode, utf8 } from "./util";
 
 export const MAX_PAYLOAD = 4096;
 const JWT_TTL_MS = 50 * 60 * 1000;
 
-type ApnsEnv = Pick<RelayEnv, "APNS_KEY_P8" | "APNS_KEY_ID" | "APNS_TEAM_ID" | "APNS_TOPIC">;
+type ApnsEnv = Pick<ApnsConfig, "APNS_KEY_P8" | "APNS_KEY_ID" | "APNS_TEAM_ID">;
 
 let cached: { token: string; at: number; fp: string } | undefined;
 let cachedKey: { pem: string; key: CryptoKey } | undefined;
@@ -38,8 +39,28 @@ export async function providerToken(env: ApnsEnv, nowMs: number = Date.now()): P
   return token;
 }
 
-export function apnsHost(env: string): string {
-  return env === "development" ? "api.sandbox.push.apple.com" : "api.push.apple.com";
+/**
+ * Base URL for APNs. `override` (APNS_HOST) is for tests and local
+ * conformance runs only and must be an http(s):// URL.
+ */
+export function apnsBase(env: ApnsEnvironment, override?: string): string {
+  if (override !== undefined && override.trim() !== "") {
+    let u: URL;
+    try {
+      u = new URL(override.trim());
+    } catch {
+      throw new HttpError(500, "invalid APNS_HOST");
+    }
+    if (u.protocol !== "http:" && u.protocol !== "https:") throw new HttpError(500, "invalid APNS_HOST");
+    return u.origin + u.pathname.replace(/\/+$/, "");
+  }
+  return env === "development" ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com";
+}
+
+export interface PushTo {
+  token: string;
+  env: ApnsEnvironment;
+  topic: string;
 }
 
 export type PushBody = { key: "silo"; value: Envelope; id: string } | { key: "silo_fetch"; value: FetchHint; id: string };
@@ -66,30 +87,40 @@ export function buildPayload(body: PushBody): string {
   });
 }
 
-export async function sendPush(
-  env: ApnsEnv,
-  token: string,
-  apnsEnv: "development" | "production",
-  body: PushBody,
-  nowMs: number = Date.now(),
-): Promise<string> {
+export function checkPayloadSize(body: PushBody): string {
   const payload = buildPayload(body);
   if (utf8(payload).length > MAX_PAYLOAD) throw new HttpError(413, "push payload exceeds 4096 bytes");
+  return payload;
+}
 
+export async function sendPush(
+  env: ApnsEnv,
+  to: PushTo,
+  body: PushBody,
+  hostOverride?: string,
+  nowMs: number = Date.now(),
+): Promise<string> {
+  const payload = checkPayloadSize(body);
+  return post(env, to, payload, { "apns-push-type": "alert", "apns-priority": "10", "apns-expiration": String(Math.floor(nowMs / 1000) + 60), "apns-collapse-id": body.id }, hostOverride, nowMs);
+}
+
+/** Background push carrying a token-claim nonce (PROTOCOL 6.5 "Reclaiming a token"). */
+export function buildClaimPayload(nonce: string): string {
+  return JSON.stringify({ aps: { "content-available": 1 }, silo_claim: { nonce } });
+}
+
+export async function sendClaim(env: ApnsEnv, to: PushTo, nonce: string, hostOverride?: string, nowMs: number = Date.now()): Promise<string> {
+  return post(env, to, buildClaimPayload(nonce), { "apns-push-type": "background", "apns-priority": "5", "apns-expiration": String(Math.floor(nowMs / 1000) + 120) }, hostOverride, nowMs);
+}
+
+async function post(env: ApnsEnv, to: PushTo, payload: string, headers: Record<string, string>, hostOverride: string | undefined, nowMs: number): Promise<string> {
+  const url = `${apnsBase(to.env, hostOverride)}/3/device/${to.token}`;
   const jwt = await providerToken(env, nowMs);
   let res: Response;
   try {
-    res = await fetch(`https://${apnsHost(apnsEnv)}/3/device/${token}`, {
+    res = await fetch(url, {
       method: "POST",
-      headers: {
-        authorization: `bearer ${jwt}`,
-        "apns-topic": env.APNS_TOPIC,
-        "apns-push-type": "alert",
-        "apns-priority": "10",
-        "apns-expiration": String(Math.floor(nowMs / 1000) + 60),
-        "apns-collapse-id": body.id,
-        "content-type": "application/json",
-      },
+      headers: { authorization: `bearer ${jwt}`, "apns-topic": to.topic, ...headers, "content-type": "application/json" },
       body: payload,
     });
   } catch {

@@ -1,6 +1,24 @@
-# Copy to .dev.vars for `wrangler dev`. Placeholders only.
-DESKTOPS={"<desktopDeviceId>":"<b64u x963 signing public key>"}
+# Copy to .dev.vars for `wrangler dev`. Placeholders only; .dev.vars is git-ignored.
+
+# APNs token auth (push: "direct"). Without all four, /v1/info reports push "none".
 APNS_KEY_P8="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
 APNS_KEY_ID=ABC123DEFG
 APNS_TEAM_ID=TEAM123456
+# Bundle id(s) the relay may push to, comma-separated.
 APNS_TOPIC=com.example.silo
+
+# Optional: private mode. Unset = public. JSON array of desktop ids
+# (the legacy {"<id>":"<key>"} object is also accepted).
+# DESKTOPS=["<desktopDeviceId>"]
+
+# Tests / local conformance only: send APNs requests here instead of Apple.
+# APNS_HOST=http://127.0.0.1:8444
+
+# Optional limit overrides, "<count>/<seconds>[/<burst>]" or "off" (PROTOCOL 6.6).
+# LIMIT_PUSH_DESKTOP=120/3600/30
+# LIMIT_PUSH_PHONE=240/3600
+# LIMIT_REGISTER_IP=20/3600
+# LIMIT_CLAIM_PHONE=3/3600
+# LIMIT_WS_DESKTOP=30/3600
+# LIMIT_STASH_DESKTOP=120/3600
+# LIMIT_UNAUTH_IP=60/60
