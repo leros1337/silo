@@ -1,0 +1,63 @@
+{
+  "description": "Silo v1 envelope vectors. Private scalars = SHA-256(\"silo test vector \u003cdevice\u003e kem|sig\"). Open each envelope as \u003crecipient\u003e at time \u003cnow\u003e.",
+  "hpke_info": "silo/v1 envelope",
+  "suite": "HPKE base DHKEM(P-256,HKDF-SHA256)/HKDF-SHA256/AES-256-GCM; ECDSA P-256 SHA-256 raw r||s",
+  "devices": {
+    "desktop": {
+      "kem_priv": "yq4dubZ5MVy-An7Mtz_gei5mwGZlPTx3DXbBwlC1IRs",
+      "kem_pub": "BDufoBjIMatQM3nag38XuvsvhDgoykW4KPmRtf8FsPFa9weJRoa5KoSsTHm8HhwAdFhEuX1r5OnrMF_psnGqk_c",
+      "sig_priv": "EGiI_ARXvsD2zgIEtisU1NyQ0FL0xN5M30zjO8oTjfs",
+      "sig_pub": "BMI7Osz0juh3kuxxdPZngOJ2dTdr3GEDuJP3h9Hn5DuQv7vT3YXPw4J6_iBjeEbastQxRu6KtBBn-R6Kla6cGLU",
+      "id": "YCANZ_kwZVU408s7byxxdA"
+    },
+    "phone": {
+      "kem_priv": "8BEaT-jehWwSHKsPUo1W1OG0yKfJubyVSPpYKhTerB0",
+      "kem_pub": "BAMUU4Lfrw5ZY1d90X_cNfa5pI3EdA6PPsDCMkIJclX454wvsZvUwTNv_VXrQ1zpVyN2mATF2PTik_JK7scYg_A",
+      "sig_priv": "Jt8ZbIlCpDlboh953i_RkE6KOZdes2dEhdMlNayJQTs",
+      "sig_pub": "BJ9NE81_pAugq2TCJvKBZvvTQM5awxYjM1kAp11pekqhgAodpP96lARcH75Emj1R54R4mJVu6XJhJBg5S7OgeIs",
+      "id": "mxhZcyqL2g5hSK2OyaCPjQ"
+    }
+  },
+  "cases": [
+    {
+      "name": "sign_request desktop-\u003ephone",
+      "sender": "desktop",
+      "recipient": "phone",
+      "now": 1764800000,
+      "header": "silo/v1\nsign_request\nYCANZ_kwZVU408s7byxxdA\nmxhZcyqL2g5hSK2OyaCPjQ\nAAECAwQFBgcICQoLDA0ODw\n1764800000",
+      "sig_input": "silo/v1/sig\nsilo/v1\nsign_request\nYCANZ_kwZVU408s7byxxdA\nmxhZcyqL2g5hSK2OyaCPjQ\nAAECAwQFBgcICQoLDA0ODw\n1764800000\nBI5MhRfp2pNOJBcg3nviUFaA0uaiG6aUO_koH4nLgGOiUZE-Ad0CRFRXx9WsDw_Ctwz8XODMp51JdGR-ONyhG2Q\nunPlyMMR2viM5XWhTF1jAVD2Es08kpCC1WPDOh0YyGI5lrPBBaCgajIbDH0aq_89_X6T7KBq8s_ESt6NjrkDJI4Xhxvuc7lzdslN",
+      "plaintext": "{\"key\":\"AAAA\",\"data\":\"AQID\",\"flags\":0,\"expires\":1764800060}",
+      "envelope": {
+        "v": 1,
+        "kind": "sign_request",
+        "from": "YCANZ_kwZVU408s7byxxdA",
+        "to": "mxhZcyqL2g5hSK2OyaCPjQ",
+        "id": "AAECAwQFBgcICQoLDA0ODw",
+        "ts": 1764800000,
+        "enc": "BI5MhRfp2pNOJBcg3nviUFaA0uaiG6aUO_koH4nLgGOiUZE-Ad0CRFRXx9WsDw_Ctwz8XODMp51JdGR-ONyhG2Q",
+        "ct": "unPlyMMR2viM5XWhTF1jAVD2Es08kpCC1WPDOh0YyGI5lrPBBaCgajIbDH0aq_89_X6T7KBq8s_ESt6NjrkDJI4Xhxvuc7lzdslN",
+        "sig": "bGIf1rOhl-yUR7IPkbQI1kTpDqtKEfzNPrlwzUBfjZdma3ivQyxYWajOtm9XxFRf40tWinzNy4DsV6USKchfZw"
+      }
+    },
+    {
+      "name": "sign_response phone-\u003edesktop",
+      "sender": "phone",
+      "recipient": "desktop",
+      "now": 1764800000,
+      "header": "silo/v1\nsign_response\nmxhZcyqL2g5hSK2OyaCPjQ\nYCANZ_kwZVU408s7byxxdA\nAAECAwQFBgcICQoLDA0ODw\n1764800000",
+      "sig_input": "silo/v1/sig\nsilo/v1\nsign_response\nmxhZcyqL2g5hSK2OyaCPjQ\nYCANZ_kwZVU408s7byxxdA\nAAECAwQFBgcICQoLDA0ODw\n1764800000\nBFYCnOvFcg7HsuieX4p13rnjE8nNi3n_2CND4y6RRNnUhpISkCt2d66xFuWklUE3yRtJbv2tto05vDKkTBlqkSo\nM4KWG5RqJbkLFR04_iJqwnOpl7YRtqkbdVKg6BRi_4ajCF0",
+      "plaintext": "{\"status\":\"denied\"}",
+      "envelope": {
+        "v": 1,
+        "kind": "sign_response",
+        "from": "mxhZcyqL2g5hSK2OyaCPjQ",
+        "to": "YCANZ_kwZVU408s7byxxdA",
+        "id": "AAECAwQFBgcICQoLDA0ODw",
+        "ts": 1764800000,
+        "enc": "BFYCnOvFcg7HsuieX4p13rnjE8nNi3n_2CND4y6RRNnUhpISkCt2d66xFuWklUE3yRtJbv2tto05vDKkTBlqkSo",
+        "ct": "M4KWG5RqJbkLFR04_iJqwnOpl7YRtqkbdVKg6BRi_4ajCF0",
+        "sig": "C1kiOJChhDGsEI7Q4XrjAU0vM91JOdvgoZydmAeiU0--rNPUerk0peCLe31oBg4Sj-pTbxzVCpgUVbw-fFu04w"
+      }
+    }
+  ]
+}

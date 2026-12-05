@@ -1,0 +1,85 @@
+{
+  "description": "Silo v1 SSH encoding vectors. priv = SHA-256(\"silo test vector \u003clabel\u003e\"). data/blob fields are base64url without padding.",
+  "key": {
+    "priv": "3t_HdYEFG3UFH6s2P1e0mQ0Sd9m2vrYe9y9HYbU9pB4",
+    "x963": "BKGq3RSKWgRPUwfp1N7_m9x6ltPPc3DPyNPHphh5T98FSysd7LHwhlEGV0z0bFbplm65Sm3jX2i3_ZMq15mnZfQ",
+    "blob": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBKGq3RSKWgRPUwfp1N7_m9x6ltPPc3DPyNPHphh5T98FSysd7LHwhlEGV0z0bFbplm65Sm3jX2i3_ZMq15mnZfQ",
+    "fingerprint": "SHA256:yVSI08aMLCJIFSYKPQ31wsF2j2774iIfXdw6p+tPIkg"
+  },
+  "host_key": {
+    "priv": "afVskzZImbPFoJwSGC4bT1g2_Rc9WuGbVNx6y9Pecvs",
+    "x963": "BNuFhny-TpSlBNuWvIUrMRE5CAW3qOoXe_bIkFHN7V1fLm3G9t2sl7q3ylA3B3IvMM-TNkuewNdwp1s56WsdTH4",
+    "blob": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBNuFhny-TpSlBNuWvIUrMRE5CAW3qOoXe_bIkFHN7V1fLm3G9t2sl7q3ylA3B3IvMM-TNkuewNdwp1s56WsdTH4",
+    "fingerprint": "SHA256:qUSxPldadgdLEgPUF7mQ4Ue44ovhvbR30M/67dOb0Wc"
+  },
+  "signatures": [
+    {
+      "raw_rs": "EREREREREREREREREREREREREREREREREREREREREREiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIg",
+      "blob": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABIAAAAIBERERERERERERERERERERERERERERERERERERERERERAAAAICIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi"
+    },
+    {
+      "raw_rs": "gAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH__________________________________________w",
+      "blob": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABKAAAAIQCAAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAACEA__________________________________________8"
+    },
+    {
+      "raw_rs": "AAAFAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQF_f39_f39_f39_f39_f39_f39_f39_f39_f39_f39_fw",
+      "blob": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABGAAAAHgUBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAACB_f39_f39_f39_f39_f39_f39_f39_f39_f39_f39_fw"
+    }
+  ],
+  "data": [
+    {
+      "name": "sshsig git",
+      "data": "U1NIU0lHAAAAA2dpdAAAAAAAAAAGc2hhNTEyAAAAQMDJTzK8A2J13-oJozO2YnEQ-aFMIuGjasauIZ7O4hktmwbNQaXG_MPjiIOVWYUoMVvnj70vYyeuxNQpBhlxDic",
+      "expected": {
+        "kind": "sshsig",
+        "namespace": "git",
+        "hash_algorithm": "sha512"
+      }
+    },
+    {
+      "name": "sshsig file",
+      "data": "U1NIU0lHAAAABGZpbGUAAAAAAAAABnNoYTI1NgAAACA_OvHs670UEKtBfsDSe7_LXTQOF3rhWbWfyGJsLf2RdQ",
+      "expected": {
+        "kind": "sshsig",
+        "namespace": "file",
+        "hash_algorithm": "sha256"
+      }
+    },
+    {
+      "name": "userauth publickey",
+      "data": "AAAAID868ezrvRQQq0F-wNJ7v8tdNA4XeuFZtZ_IYmwt_ZF1MgAAAANnaXQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQShqt0UiloET1MH6dTe_5vcepbTz3Nwz8jTx6YYeU_fBUsrHeyx8IZRBldM9GxW6ZZuuUpt419ot_2TKteZp2X0",
+      "expected": {
+        "kind": "userauth",
+        "user": "git",
+        "service": "ssh-connection",
+        "key": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBKGq3RSKWgRPUwfp1N7_m9x6ltPPc3DPyNPHphh5T98FSysd7LHwhlEGV0z0bFbplm65Sm3jX2i3_ZMq15mnZfQ"
+      }
+    },
+    {
+      "name": "userauth hostbound",
+      "data": "AAAAID868ezrvRQQq0F-wNJ7v8tdNA4XeuFZtZ_IYmwt_ZF1MgAAAARsYWluAAAADnNzaC1jb25uZWN0aW9uAAAAI3B1YmxpY2tleS1ob3N0Ym91bmQtdjAwQG9wZW5zc2guY29tAQAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQShqt0UiloET1MH6dTe_5vcepbTz3Nwz8jTx6YYeU_fBUsrHeyx8IZRBldM9GxW6ZZuuUpt419ot_2TKteZp2X0AAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQTbhYZ8vk6UpQTblryFKzEROQgFt6jqF3v2yJBRze1dXy5txvbdrJe6t8pQNwdyLzDPkzZLnsDXcKdbOelrHUx-",
+      "expected": {
+        "kind": "userauth",
+        "user": "lain",
+        "service": "ssh-connection",
+        "host_bound": true,
+        "key": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBKGq3RSKWgRPUwfp1N7_m9x6ltPPc3DPyNPHphh5T98FSysd7LHwhlEGV0z0bFbplm65Sm3jX2i3_ZMq15mnZfQ",
+        "host_key": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBNuFhny-TpSlBNuWvIUrMRE5CAW3qOoXe_bIkFHN7V1fLm3G9t2sl7q3ylA3B3IvMM-TNkuewNdwp1s56WsdTH4"
+      }
+    },
+    {
+      "name": "unknown",
+      "data": "ZGVmaW5pdGVseSBub3Qgc3No",
+      "expected": {
+        "kind": "unknown"
+      }
+    },
+    {
+      "name": "truncated userauth",
+      "data": "AAAAID868ezrvRQQq0F-wNJ7v8tdNA4XeuFZtZ_IYmwt_ZF1MgAAAANnaXQAAAAOc3NoLWNvbm5lY3Rp",
+      "expected": {
+        "kind": "unknown"
+      }
+    }
+  ]
+}

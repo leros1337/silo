@@ -1,0 +1,63 @@
+{
+  "cases" : [
+    {
+      "envelope" : {
+        "ct" : "uaaAMZm8GY9MC5zDVAoe7ulEO393SO42rKf55ML7IhM19e32Dv940AXpr0AEYu1sfyUYHwMeooVpmD6Iofv0NcFZn8ZjdqNcKT_8Jje5_QXg19aBC3nQOmGmMqNoInSW_Jexm1EF-KcNfaDFpAmCEYO-0hYmJzmyt29MBqQ6x7dnjbWxm8jmwVTwc_iLx3lldyAOw_CGqBGIlUYLDVXLsz1mWI-A2O-vMqQdOxPzdTeBhSx9Li0c8w",
+        "enc" : "BPGLTXZtUazn10Um0PnsY7SqyeVP3BZ6D1fA7anOlZdJ_oqObzl7splR3jqtjPZHHYnDP5I3nYGV3G7ZP567pz0",
+        "from" : "mxhZcyqL2g5hSK2OyaCPjQ",
+        "id" : "AAECAwQFBgcICQoLDA0ODw",
+        "kind" : "sign_response",
+        "sig" : "d4AFh8pqyRfEBzbRbA0uDL1X5Jsl3pfT2OwRAZdpqVTjOuJyDfg6ZMNdvMuqfpFHHSl_0-1_YbHoS7upsthJqg",
+        "to" : "YCANZ_kwZVU408s7byxxdA",
+        "ts" : 1764800000,
+        "v" : 1
+      },
+      "header" : "silo/v1\nsign_response\nmxhZcyqL2g5hSK2OyaCPjQ\nYCANZ_kwZVU408s7byxxdA\nAAECAwQFBgcICQoLDA0ODw\n1764800000",
+      "name" : "sign_response phone->desktop",
+      "now" : 1764800000,
+      "plaintext" : "{\"signature\":\"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABIAAAAICYB0CjGNhA95mOAJ6zd5eAdSipgk8zylAs6HYGUzRf7AAAAIEe5zP78YUdIiSl1iJc6NOR-6xr88-zMkqHF2fOevmLz\",\"status\":\"approved\"}",
+      "recipient" : "desktop",
+      "sender" : "phone",
+      "sig_input" : "silo/v1/sig\nsilo/v1\nsign_response\nmxhZcyqL2g5hSK2OyaCPjQ\nYCANZ_kwZVU408s7byxxdA\nAAECAwQFBgcICQoLDA0ODw\n1764800000\nBPGLTXZtUazn10Um0PnsY7SqyeVP3BZ6D1fA7anOlZdJ_oqObzl7splR3jqtjPZHHYnDP5I3nYGV3G7ZP567pz0\nuaaAMZm8GY9MC5zDVAoe7ulEO393SO42rKf55ML7IhM19e32Dv940AXpr0AEYu1sfyUYHwMeooVpmD6Iofv0NcFZn8ZjdqNcKT_8Jje5_QXg19aBC3nQOmGmMqNoInSW_Jexm1EF-KcNfaDFpAmCEYO-0hYmJzmyt29MBqQ6x7dnjbWxm8jmwVTwc_iLx3lldyAOw_CGqBGIlUYLDVXLsz1mWI-A2O-vMqQdOxPzdTeBhSx9Li0c8w"
+    },
+    {
+      "envelope" : {
+        "ct" : "p9sBOgaoNf-X5WdF3VwsPUtVwWEf1iDZr_egmk4T3sxgmHZK9GPbZjS8dpjlYTI7yCMowKeNIXQ9Uasvp6cP9N5oab-QgTHXIOAPMomRTIUQ78oSnpde9GnqAZKkne0wrJyO5GY15BVeW3KXykUa5tKW9gGELM8cLfe3DWmCMFvdeynMXJCcesyZ45D5FBtaH1LphfL9Zkp3khbbDArVjqAvsiZlOEWXcJVUL2v9_5Nyj1JCK6cUoybOazo6APJZVN8BN1txfMrpwLBELizX1u6Je4bKlwzIK6Slhpg-LqQoYcfn0s4mL_6IOCbSU6C4lyDX-IqEpWZDRebgfiFW2rlgns9ciBE6zv30fHfu4kGOAX0iLrl5v6L7w9tcacMOs2O6orpGMukPWRQujQK7yfASDZ7iSDp4z4eaHCtvu0RpfXqlfZUUXoHN6TC95ToW53Rmt-pChRjSl4A_l9t9xgC63N5z27YaTTjoci_ORidNRffFqqrSufXP0aCvDneNr8pQt0XnPRmXwQ3FmNUbaqmGzrPyhE1C6M8ZfpNkNQgZna0OrJBD94UXdHfGfFaHf8UGZ52opIX3Q-ZhR5VcCy0tfBuFCRKgEEYF8ZvSFnW5GaQvbU_HAG_VKxAQ8PIkJB8eoBhc6Uwqxvys5wp3IpNyAkqJG346FmWEDY23czm_WNuI53bXTheSNfeIke1VMy2C9zNYOSJTCK5lr1m_nDunCQsdZqBpJaqNhbROQzm41kbx5mwyExVSdFzoOYGhwe01ERDrgzo47MK-LQHg1V_ScdeJeLrd_XCp7mD8ICWsP1L8eRIYSJRTJAo",
+        "enc" : "BCDMky8okwT0JC40OV498IJpSpDJzo_gEErVj2W6PiZqtyl3Uzkz3mov1VRMEQOJak-v3Q4PzTc8AYx7AVPWcJM",
+        "from" : "mxhZcyqL2g5hSK2OyaCPjQ",
+        "id" : "EBESExQVFhcYGRobHB0eHw",
+        "kind" : "pair_confirm",
+        "sig" : "7pmPm3lkdKqtwDpUs7CL1QY0KUuuNOb34wRUFU5RVDidI9N-0VJGkSU_EEbRTa4mkg1fVxVT0rIngjJbpBCnkQ",
+        "to" : "YCANZ_kwZVU408s7byxxdA",
+        "ts" : 1764800000,
+        "v" : 1
+      },
+      "header" : "silo/v1\npair_confirm\nmxhZcyqL2g5hSK2OyaCPjQ\nYCANZ_kwZVU408s7byxxdA\nEBESExQVFhcYGRobHB0eHw\n1764800000",
+      "name" : "pair_confirm phone->desktop",
+      "now" : 1764800000,
+      "plaintext" : "{\"keys\":[{\"blob\":\"AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBKGq3RSKWgRPUwfp1N7_m9x6ltPPc3DPyNPHphh5T98FSysd7LHwhlEGV0z0bFbplm65Sm3jX2i3_ZMq15mnZfQ\",\"name\":\"GitHub\",\"policy\":\"biometry\"}],\"phone\":{\"apns\":\"abababababababababababababababababababababababababababababababab\",\"apns_env\":\"development\",\"id\":\"mxhZcyqL2g5hSK2OyaCPjQ\",\"kem\":\"BAMUU4Lfrw5ZY1d90X_cNfa5pI3EdA6PPsDCMkIJclX454wvsZvUwTNv_VXrQ1zpVyN2mATF2PTik_JK7scYg_A\",\"name\":\"Test iPhone\",\"sig\":\"BJ9NE81_pAugq2TCJvKBZvvTQM5awxYjM1kAp11pekqhgAodpP96lARcH75Emj1R54R4mJVu6XJhJBg5S7OgeIs\"},\"secret\":\"zxYQR_-bVDlYt6XgicTDKlGC_P0kbiVogdYzJe7_OSM\"}",
+      "recipient" : "desktop",
+      "sender" : "phone",
+      "sig_input" : "silo/v1/sig\nsilo/v1\npair_confirm\nmxhZcyqL2g5hSK2OyaCPjQ\nYCANZ_kwZVU408s7byxxdA\nEBESExQVFhcYGRobHB0eHw\n1764800000\nBCDMky8okwT0JC40OV498IJpSpDJzo_gEErVj2W6PiZqtyl3Uzkz3mov1VRMEQOJak-v3Q4PzTc8AYx7AVPWcJM\np9sBOgaoNf-X5WdF3VwsPUtVwWEf1iDZr_egmk4T3sxgmHZK9GPbZjS8dpjlYTI7yCMowKeNIXQ9Uasvp6cP9N5oab-QgTHXIOAPMomRTIUQ78oSnpde9GnqAZKkne0wrJyO5GY15BVeW3KXykUa5tKW9gGELM8cLfe3DWmCMFvdeynMXJCcesyZ45D5FBtaH1LphfL9Zkp3khbbDArVjqAvsiZlOEWXcJVUL2v9_5Nyj1JCK6cUoybOazo6APJZVN8BN1txfMrpwLBELizX1u6Je4bKlwzIK6Slhpg-LqQoYcfn0s4mL_6IOCbSU6C4lyDX-IqEpWZDRebgfiFW2rlgns9ciBE6zv30fHfu4kGOAX0iLrl5v6L7w9tcacMOs2O6orpGMukPWRQujQK7yfASDZ7iSDp4z4eaHCtvu0RpfXqlfZUUXoHN6TC95ToW53Rmt-pChRjSl4A_l9t9xgC63N5z27YaTTjoci_ORidNRffFqqrSufXP0aCvDneNr8pQt0XnPRmXwQ3FmNUbaqmGzrPyhE1C6M8ZfpNkNQgZna0OrJBD94UXdHfGfFaHf8UGZ52opIX3Q-ZhR5VcCy0tfBuFCRKgEEYF8ZvSFnW5GaQvbU_HAG_VKxAQ8PIkJB8eoBhc6Uwqxvys5wp3IpNyAkqJG346FmWEDY23czm_WNuI53bXTheSNfeIke1VMy2C9zNYOSJTCK5lr1m_nDunCQsdZqBpJaqNhbROQzm41kbx5mwyExVSdFzoOYGhwe01ERDrgzo47MK-LQHg1V_ScdeJeLrd_XCp7mD8ICWsP1L8eRIYSJRTJAo"
+    }
+  ],
+  "description" : "Silo v1 envelope vectors sealed by the Swift implementation (CryptoKit). Same identities as envelope.json. Open each envelope as <recipient> at time <now>. The approved signature is over ssh.json data[0] (\"sshsig git\") with ssh.json key.",
+  "devices" : {
+    "desktop" : {
+      "id" : "YCANZ_kwZVU408s7byxxdA",
+      "kem_priv" : "yq4dubZ5MVy-An7Mtz_gei5mwGZlPTx3DXbBwlC1IRs",
+      "kem_pub" : "BDufoBjIMatQM3nag38XuvsvhDgoykW4KPmRtf8FsPFa9weJRoa5KoSsTHm8HhwAdFhEuX1r5OnrMF_psnGqk_c",
+      "sig_priv" : "EGiI_ARXvsD2zgIEtisU1NyQ0FL0xN5M30zjO8oTjfs",
+      "sig_pub" : "BMI7Osz0juh3kuxxdPZngOJ2dTdr3GEDuJP3h9Hn5DuQv7vT3YXPw4J6_iBjeEbastQxRu6KtBBn-R6Kla6cGLU"
+    },
+    "phone" : {
+      "id" : "mxhZcyqL2g5hSK2OyaCPjQ",
+      "kem_priv" : "8BEaT-jehWwSHKsPUo1W1OG0yKfJubyVSPpYKhTerB0",
+      "kem_pub" : "BAMUU4Lfrw5ZY1d90X_cNfa5pI3EdA6PPsDCMkIJclX454wvsZvUwTNv_VXrQ1zpVyN2mATF2PTik_JK7scYg_A",
+      "sig_priv" : "Jt8ZbIlCpDlboh953i_RkE6KOZdes2dEhdMlNayJQTs",
+      "sig_pub" : "BJ9NE81_pAugq2TCJvKBZvvTQM5awxYjM1kAp11pekqhgAodpP96lARcH75Emj1R54R4mJVu6XJhJBg5S7OgeIs"
+    }
+  },
+  "hpke_info" : "silo/v1 envelope",
+  "suite" : "HPKE base DHKEM(P-256,HKDF-SHA256)/HKDF-SHA256/AES-256-GCM; ECDSA P-256 SHA-256 raw r||s"
+}
