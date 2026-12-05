@@ -1,48 +1,87 @@
-# Silo
+<p align="center">
+  <img src="docs/logo.png" alt="Silo" width="96" height="96">
+</p>
 
-Your iPhone as an SSH agent. SSH keys are generated inside the iPhone Secure
-Enclave and never leave it. Desktops (macOS, Windows) run `silo-agent`, which
-speaks the normal OpenSSH agent protocol. Each signature request (`git push`,
-`ssh host`, `git commit -S`) shows up on the phone, and you approve it with Face ID.
+<h1 align="center">Silo</h1>
+
+<p align="center">Your iPhone as a hardware SSH key.<br><sub>Status: <b>in development</b>, not released yet.</sub></p>
+
+SSH keys are generated inside the iPhone's **Secure Enclave** and never leave
+it. Your Mac or PC runs `silo-agent`, which speaks the normal OpenSSH agent
+protocol. Every signature (`git push`, `ssh host`, `git commit -S`) shows up on
+the phone, which tells you what is being signed. You approve it with Face ID.
 
 Inspired by [Secretive](https://github.com/maxgoedjen/secretive) (MIT); parts of
 its SSH and Secure Enclave code are forked into `ios/SiloKit`.
 
 ```
-ssh / git ─► silo-agent ──push (E2E encrypted)──► relay Worker ─► APNs ─► iPhone
-                 ▲                                                         │ Face ID
-                 └──────── response over Tailscale (or relay fallback) ────┘
+ssh / git ─► silo-agent ──(1) push, E2E encrypted──► relay ─► APNs ─► iPhone
+                 ▲                                                      │ Face ID
+                 └──(2) signature: Tailscale direct, or relay fallback ─┘
 ```
+
+## Repository
 
 | Dir | What | Stack |
 |---|---|---|
-| `proto/` | Wire protocol spec + cross-language test vectors | — |
-| `agent/` | Desktop daemon + CLI (`silo-agent`), dev phone simulator | Go 1.27 |
-| `ios/` | iPhone app, Notification Service Extension, `SiloKit` package | Swift 6, iOS 18+ |
-| `relay/` | Stateless push + WebSocket relay | Cloudflare Workers + Durable Objects, TypeScript |
+| `proto/` | Wire protocol spec ([`PROTOCOL.md`](proto/PROTOCOL.md)) and cross-language test vectors | — |
+| `proto/go/` | Shared Go module: envelopes, SSH encodings, relay API, conformance suite (`relaytest`) | Go 1.27 |
+| `agent/` | Desktop agent + CLI (`silo-agent`) for macOS, Windows and Linux; fake phone and fake relay for development | Go 1.27 |
+| `ios/` | iPhone app, Notification Service Extension, `SiloKit` package, Icon Composer app icon | Swift 6, iOS 18+ |
+| `relay/` | Public relay at `https://silo-relay.neechan.pro` | Cloudflare Workers + Durable Objects, TypeScript |
+| `relayd/` | Self-hostable relay (single static binary, Docker, systemd) | Go 1.27 |
+
+Both relays pass the same black-box conformance suite (`proto/go/relaytest`).
+
+## Keys
+
+| Storage | Algorithms | Notes |
+|---|---|---|
+| **Secure Enclave** (default) | `ecdsa-sha2-nistp256`; `ssh-mldsa-87` (post-quantum, iOS 26+) | Can't be exported or extracted. ML-DSA-87 isn't accepted by stock OpenSSH, GitHub, GitLab or Bitbucket yet. |
+| **Software** (advanced) | `ssh-ed25519`, `ecdsa-sha2-nistp256/384/521` | Generate, import or export (OpenSSH format, optional passphrase). Encrypted under a Secure Enclave key, but **can be extracted from a compromised device**. Clearly marked everywhere. |
+
+Each key has a policy for how its use is approved:
+
+- **Face ID or passcode** (default): survives Face ID and Touch ID changes.
+- **Face ID only, strict**: bound to the enrolled biometrics. Adding a fingerprint or appearance, or resetting Face ID, destroys the key. The app detects this and offers a replacement.
+- **Tap to approve**: the device must be unlocked, and you tap Approve in the notification.
 
 ## Security model
 
-- The private SSH keys are non-exportable Secure Enclave P-256 keys
-  (`ecdsa-sha2-nistp256`), with a per-key policy: Face ID on every use, or
-  device unlocked + tap.
-- Desktop and phone pair by QR code. After that, every message is HPKE-encrypted
-  and ECDSA-signed end to end. The relay only sees ciphertext and an APNs token.
-- The phone classifies what it is signing on its own (git signature vs. SSH login
-  to which host). Process info sent by the desktop is shown only as advisory.
-- The desktop checks every returned signature before handing it to ssh or git.
+- **Pairing** uses a QR code, Face ID or Touch ID on the phone, and a **6-digit code confirmed on both screens**, so a captured or phishing QR code can't silently pair a foreign device. Each side shows the other's fingerprint.
+- **Messages** between phone and desktop are encrypted (HPKE) and signed (ECDSA) end to end, with replay protection. Relays only see ciphertext.
+- **The phone classifies each request itself** (SSH login as `git` to github.com, a git signature, unknown data) and flags forwarded agents. Desktop-reported details are shown as advisory only, and the desktop label is the name stored at pairing.
+- **Push is authorised by the phone.** The phone registers its own push token with the relay and gives each desktop a signed, revocable grant. Desktops never learn the push token.
+- **Unpairing is mutual**: either side can unpair, and the other side forgets the pairing and drops anything else from it.
+- **The desktop identity** is kept in the macOS Keychain or Windows DPAPI. Every signature that comes back is verified before it goes to ssh or git. Desktops also enforce rate limits, the per-sender relay limit, and cancel a request when its client disconnects.
 
-See [`proto/PROTOCOL.md`](proto/PROTOCOL.md) for the full specification.
+Details and the threat analysis behind these choices are in [`proto/PROTOCOL.md`](proto/PROTOCOL.md).
+
+## Relays
+
+- **Public relay:** `https://silo-relay.neechan.pro` is the default for `silo-agent init`. It stores only phone push registrations (deleted after 180 days without use) and holds large encrypted requests for at most 120 s.
+- **Self-hosted:** run `relayd` and point desktops at it with `silo-agent init --relay https://relay.example.com`. The phone picks the relay up from the pairing QR code. Push modes:
+  - `upstream`: use the official app. Your relay forwards only the wake-up push to the public relay.
+  - `direct`: use your own app build and APNs key.
+  - `none`: no notifications.
+
+  Access can be `public` or `private` (an allowlist of desktops). See [`relayd/README.md`](relayd/README.md).
 
 ## Development
 
 ```bash
-# Go agent
-cd agent && go test -race ./...
-
-# Swift package
-cd ios/SiloKit && swift test
-
-# Relay
-cd relay && bun install && bunx vitest run
+make help                # all targets
+make test                # proto/go, agent, relayd, SiloKit and Worker tests
+make scan                # gitleaks + trufflehog
+make vuln                # govulncheck on every Go module (code paths + stdlib)
+make audit               # scan + vuln
+make conformance-worker  # relay conformance suite against the Worker (wrangler dev)
+make ios-preview         # install a preview build on DEVICE="iPhone Main" (no push)
+make ios-device          # full build with push (needs an Apple ID in Xcode)
+make agent-all           # cross-compile silo-agent
+make relayd-docker       # build the relayd container image
 ```
+
+You can work on the whole flow without an iPhone, using `silo-fakephone` and the in-process fake relay (see [`agent/README.md`](agent/README.md)). iOS signing settings live in `ios/Config/Local.xcconfig` (copy the `.example`).
+
+Third-party code: Secretive (MIT), Go `x/crypto` bcrypt_pbkdf ported to Swift (BSD-3); see [`ios/THIRD_PARTY_NOTICES.md`](ios/THIRD_PARTY_NOTICES.md).
