@@ -1,0 +1,9 @@
+*
+!proto/go
+!relayd
+relayd/data
+relayd/bin
+relayd/deploy/relayd.toml
+**/*.p8
+**/*.pem
+**/.env

@@ -1,0 +1,57 @@
+# Silo relay with docker compose.
+#
+#   cp ../relayd.example.toml relayd.toml   # then edit
+#   docker compose up -d --build
+#   docker compose logs relayd              # prints the effective config (secrets redacted)
+#
+# For push = "direct", put the APNs key next to this file as AuthKey.p8 and
+# uncomment the secret below (or set RELAYD_APNS_KEY in an .env file).
+
+services:
+  relayd:
+    build:
+      context: ../..
+      dockerfile: relayd/Dockerfile
+    image: silo-relayd:local
+    restart: unless-stopped
+    ports:
+      - "8080:8080"            # drop this when only the proxy below should reach relayd
+    environment:
+      RELAYD_CONFIG: /etc/relayd/relayd.toml
+      RELAYD_STORAGE_PATH: /data
+      # RELAYD_APNS_KEY_FILE: /run/secrets/apns_key
+      # RELAYD_APNS_KEY_ID: ABC123DEFG
+      # RELAYD_APNS_TEAM_ID: TEAM123456
+    volumes:
+      - relayd-data:/data
+      - ./relayd.toml:/etc/relayd/relayd.toml:ro
+    # secrets:
+    #   - apns_key
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  # TLS with Caddy (automatic Let's Encrypt). Uncomment, set your domain, and
+  # in relayd.toml set trusted_proxies = ["172.16.0.0/12"] (the compose
+  # network) so per-IP limits see real client addresses. WebSockets are
+  # proxied automatically.
+  #
+  # caddy:
+  #   image: caddy:2
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   command: caddy reverse-proxy --from relay.example.com --to relayd:8080
+  #   volumes:
+  #     - caddy-data:/data
+  #   depends_on: [relayd]
+
+volumes:
+  relayd-data:
+  # caddy-data:
+
+# secrets:
+#   apns_key:
+#     file: ./AuthKey.p8

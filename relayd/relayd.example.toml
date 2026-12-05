@@ -1,0 +1,118 @@
+# relayd example configuration. Copy to /etc/relayd/relayd.toml (systemd)
+# or relayd/deploy/relayd.toml (docker compose) and edit.
+#
+# Precedence: built-in defaults < this file < RELAYD_* environment < flags.
+# Secrets are best passed through the environment or a key file:
+#   RELAYD_APNS_KEY (the .p8 PEM itself, "\n" escapes allowed),
+#   RELAYD_APNS_KEY_FILE, RELAYD_APNS_KEY_ID, RELAYD_APNS_TEAM_ID.
+# `relayd -check -config FILE` validates and prints the effective config with
+# secrets redacted (relayd also prints it at every start).
+
+# Address to listen on. Behind a reverse proxy keep it on localhost or the
+# container network.
+listen = ":8080"
+
+# The URL clients use (https://relay.example.com). Informational; it is what
+# you pass to `silo-agent init --relay`.
+public_url = ""
+
+# debug | info | warn | error. Even at debug, relayd logs only route
+# patterns, status codes and device ids: never bodies, tokens or signatures.
+log_level = "info"
+
+# public  = any desktop or phone may use the relay (abuse is bounded by push
+#           grants and rate limits).
+# private = desktop endpoints (push, WebSocket, stash) only for the listed
+#           desktop ids; everyone else gets 401. Phones may always register.
+mode = "public"
+# Desktop ids, as printed by `silo-agent info`.
+allowed_desktops = []
+
+# Reverse proxies whose X-Forwarded-For is trusted for client IPs (used by
+# the per-IP rate limits). CIDRs or single addresses.
+# trusted_proxies = ["127.0.0.1", "::1", "172.16.0.0/12"]
+trusted_proxies = []
+
+# How phones are woken up:
+#   upstream = you use the official Silo app. Pushes and phone registrations
+#              are forwarded verbatim to the upstream relay, which holds the
+#              APNs key. WebSockets, stash and rate limits stay here.
+#   direct   = you build the app yourself (own bundle id) and own an APNs
+#              auth key; relayd talks to Apple directly.
+#   none     = no notifications; requests only arrive while the app is open.
+push = "upstream"
+
+[upstream]
+url = "https://silo-relay.neechan.pro"
+
+[apns]
+# push = "direct" only. Create the key in the Apple Developer portal
+# (Keys > Apple Push Notifications service).
+# key_file = "/etc/relayd/AuthKey_ABC123DEFG.p8"
+# key_id   = "ABC123DEFG"
+# team_id  = "TEAM123456"
+# Bundle id(s) of your app build(s).
+# topics   = ["com.example.silo"]
+# url = ""   # tests only: replaces api.push.apple.com / api.sandbox.push.apple.com
+
+[tls]
+# off      = plain HTTP (put Caddy, nginx or a tunnel in front; recommended)
+# files    = cert_file + key_file
+# autocert = Let's Encrypt via ACME (tls-alpn-01 on the listen port, which
+#            must then be :443; set http_listen = ":80" for http-01 and
+#            HTTP->HTTPS redirects)
+mode = "off"
+# cert_file = "/etc/relayd/fullchain.pem"
+# key_file  = "/etc/relayd/privkey.pem"
+# domains   = ["relay.example.com"]
+# email     = "admin@example.com"
+# cache_dir = ""          # default: <storage.path>/autocert
+# http_listen = ":80"
+
+[storage]
+# State directory: relayd.db (phone registrations and revocations) and the
+# autocert cache. ":memory:" keeps everything in RAM (lost on restart).
+path = "/var/lib/relayd"
+
+# Rate limits (PROTOCOL.md §6.6): `rate` requests per `per`, bursts of up to
+# `burst`. rate = 0 disables a limit. Over a limit: 429 with Retry-After.
+# Env overrides use the Worker's format, e.g. RELAYD_LIMIT_PUSH_DESKTOP=120/3600/30
+# or RELAYD_LIMIT_UNAUTH_IP=off (names: PUSH_DESKTOP, PUSH_PHONE, REGISTER_IP,
+# CLAIM_PHONE, WS_DESKTOP, STASH_DESKTOP, UNAUTH_IP).
+[limits]
+max_body = 65536
+
+[limits.push_per_desktop]
+rate = 120
+per = "1h"
+burst = 30
+
+[limits.push_per_phone]      # counted only for pushes with a valid grant
+rate = 240
+per = "1h"
+burst = 60
+
+[limits.registrations_per_ip]   # phone register / delete / revoke / claim
+rate = 20
+per = "1h"
+burst = 20
+
+[limits.claims_per_phone]
+rate = 3
+per = "1h"
+burst = 3
+
+[limits.ws_connects_per_desktop]
+rate = 30
+per = "1h"
+burst = 10
+
+[limits.stash_put_per_desktop]
+rate = 120
+per = "1h"
+burst = 30
+
+[limits.unauthenticated_per_ip]   # phone -> desktop relay POST and stash GET
+rate = 60
+per = "1m"
+burst = 60

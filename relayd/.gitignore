@@ -1,0 +1,7 @@
+# relayd local state and builds
+/data/
+/bin/
+/dist/
+deploy/relayd.toml
+deploy/*.p8
+deploy/.env
