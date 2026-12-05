@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leros1337/silo/agent/internal/msg"
-	"github.com/leros1337/silo/agent/internal/proto"
-	"github.com/leros1337/silo/agent/internal/sshwire"
 	"github.com/leros1337/silo/agent/internal/store"
 	"github.com/leros1337/silo/agent/internal/testphone"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 type fixture struct {
@@ -44,13 +44,14 @@ func newFixture(t *testing.T, timeout time.Duration) *fixture {
 	if _, err := f.phone.PairConfirm(pl); err != nil {
 		t.Fatal(err)
 	}
+	f.phone.ConfirmDesktop(f.desktop.ID())
 	f.store, _ = store.Open(filepath.Join(t.TempDir(), "phones.json"))
 	var keys []store.Key
 	for _, k := range f.phone.KeyInfos() {
 		keys = append(keys, store.Key{Name: k.Name, Blob: k.Blob, Policy: k.Policy})
 	}
 	_ = f.store.Put(store.Phone{ID: f.phone.ID(), Name: "phone", KEM: f.phone.Identity.KEMPublic(),
-		Sig: f.phone.Identity.SigPublic(), APNs: "tok", APNsEnv: "development", Keys: keys})
+		Sig: f.phone.Identity.SigPublic(), Keys: keys})
 
 	f.broker = New(Config{
 		Identity: f.desktop,
@@ -73,7 +74,7 @@ func (f *fixture) push(_ context.Context, p store.Phone, env *proto.Envelope) er
 	if err != nil {
 		return err
 	}
-	if p.APNs != "tok" {
+	if p.ID != f.phone.ID() {
 		return errors.New("wrong phone record")
 	}
 	resp, req, err := f.phone.HandleSignRequest(env)
@@ -352,5 +353,33 @@ func TestOutboxLivesExactlyAsLongAsThePendingEntry(t *testing.T) {
 	<-done
 	if _, ok := f.broker.Outbox(env.ID); ok {
 		t.Fatal("outbox entry outlived the request")
+	}
+}
+
+func TestFailPhoneEndsItsPendingRequests(t *testing.T) {
+	f := newFixture(t, 30*time.Second)
+	f.phone.Decide = func(msg.SignRequest) testphone.Decision { return testphone.Ignore }
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := f.broker.Sign(context.Background(), f.phone.KeyBlob(), []byte("x"), 0, nil)
+			errs <- err
+		}()
+	}
+	waitPending(t, f.broker, 2)
+	if n := f.broker.FailPhone("someone-else", ErrPhoneUnpaired); n != 0 {
+		t.Fatalf("failed %d requests of another phone", n)
+	}
+	start := time.Now()
+	if n := f.broker.FailPhone(f.phone.ID(), ErrPhoneUnpaired); n != 2 {
+		t.Fatalf("failed %d, want 2", n)
+	}
+	for range 2 {
+		if err := <-errs; !errors.Is(err, ErrPhoneUnpaired) {
+			t.Fatalf("got %v", err)
+		}
+	}
+	if time.Since(start) > time.Second || f.broker.Pending() != 0 {
+		t.Fatal("pending requests not failed promptly")
 	}
 }

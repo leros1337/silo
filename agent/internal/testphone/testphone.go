@@ -6,11 +6,14 @@ package testphone
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,9 +23,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/leros1337/silo/agent/internal/msg"
-	"github.com/leros1337/silo/agent/internal/proto"
-	"github.com/leros1337/silo/agent/internal/sshwire"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 // Decision is what the simulated user does with a sign request.
@@ -40,18 +43,26 @@ var (
 	ErrRequestExpired = errors.New("testphone: sign request expired")
 	ErrUnknownDesktop = errors.New("testphone: unknown desktop")
 	ErrUnknownKey     = errors.New("testphone: unknown key")
+	ErrUnconfirmed    = errors.New("testphone: desktop pairing not confirmed")
 )
 
 // Key is one SSH key held by the phone.
 type Key struct {
 	Name   string
 	Policy string
-	priv   *ecdsa.PrivateKey // ecdsa-sha2-nistp256
-	ml     *mldsa.PrivateKey // ssh-mldsa-87
+	// Storage is "" (Secure Enclave) or msg.StorageSoftware.
+	Storage string
+	priv    *ecdsa.PrivateKey // ecdsa-sha2-nistp256 (Secure Enclave)
+	ml      *mldsa.PrivateKey // ssh-mldsa-87 (Secure Enclave)
+	soft    crypto.Signer     // software key: ed25519 or ECDSA P-256/384/521 (§8.2)
 }
 
 // Blob is the SSH public key blob.
 func (k *Key) Blob() []byte {
+	if k.soft != nil {
+		blob, _ := sshwire.PublicKeyBlobFor(k.soft.Public())
+		return blob
+	}
 	if k.ml != nil {
 		return sshwire.MLDSA87PublicKeyBlob(k.ml.PublicKey().Bytes())
 	}
@@ -60,6 +71,9 @@ func (k *Key) Blob() []byte {
 }
 
 func (k *Key) sign(data []byte) ([]byte, error) {
+	if k.soft != nil {
+		return sshwire.SignBlob(k.soft, data)
+	}
 	if k.ml != nil {
 		sig, err := k.ml.Sign(rand.Reader, data, nil) // pure ML-DSA-87, empty context, hedged
 		if err != nil {
@@ -85,15 +99,25 @@ type Desktop struct {
 	Peer      *proto.Peer
 	Endpoints []string
 	Relay     string
+	// Confirmed is set once the desktop confirmed the pairing (HTTP 200 or
+	// pair_ack "paired"); sign requests from unconfirmed desktops are dropped.
+	Confirmed bool
+	secret    []byte // QR secret, for the SAS while pairing
 }
 
 // Phone is a simulated phone.
 type Phone struct {
 	Identity *proto.Identity
 	Name     string
-	APNs     string
-	APNsEnv  string
-	Keys     []*Key
+	// APNs / APNsEnv / Topic are the phone's own push registration. They go
+	// only to the relay (POST /v1/phones), never to desktops (§3.4).
+	APNs    string
+	APNsEnv string
+	Topic   string
+	// NoGrant simulates a phone that could not register with a relay: its
+	// pair_confirm / phone_update carry no push grant.
+	NoGrant bool
+	Keys    []*Key
 	// Decide picks the user's answer (default: Approve).
 	Decide func(msg.SignRequest) Decision
 	// Now is the clock (default time.Now).
@@ -101,6 +125,7 @@ type Phone struct {
 
 	mu       sync.Mutex
 	desktops map[string]*Desktop
+	tombs    map[string]*phoneTombstone // unpaired desktops still to be told
 }
 
 // New creates a phone with fresh transport keys and one SSH key.
@@ -109,7 +134,8 @@ func New(name string) (*Phone, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Phone{Identity: id, Name: name, APNs: "00fake00apns00token00", APNsEnv: "development", desktops: map[string]*Desktop{}}
+	p := &Phone{Identity: id, Name: name, APNs: hex.EncodeToString(proto.RandomSecret()), APNsEnv: "development",
+		Topic: DefaultTopic, desktops: map[string]*Desktop{}}
 	if _, err := p.AddKey("test key", msg.PolicyPresence); err != nil {
 		return nil, err
 	}
@@ -127,6 +153,43 @@ func (p *Phone) AddKey(name, policy string) (*Key, error) {
 	p.Keys = append(p.Keys, key)
 	p.mu.Unlock()
 	return key, nil
+}
+
+// AddSoftwareKey generates a software key (§8.2) of SSH type typ:
+// ssh-ed25519 or ecdsa-sha2-nistp256/384/521.
+func (p *Phone) AddSoftwareKey(name, policy, typ string) (*Key, error) {
+	signer, err := newSoftwareSigner(typ)
+	if err != nil {
+		return nil, err
+	}
+	key := &Key{Name: name, Policy: policy, Storage: msg.StorageSoftware, soft: signer}
+	p.mu.Lock()
+	p.Keys = append(p.Keys, key)
+	p.mu.Unlock()
+	return key, nil
+}
+
+func softwareCurve(typ string) (elliptic.Curve, bool) {
+	switch typ {
+	case sshwire.KeyAlgorithm:
+		return elliptic.P256(), true
+	case sshwire.KeyECDSA384:
+		return elliptic.P384(), true
+	case sshwire.KeyECDSA521:
+		return elliptic.P521(), true
+	}
+	return nil, false
+}
+
+func newSoftwareSigner(typ string) (crypto.Signer, error) {
+	if typ == sshwire.KeyEd25519 {
+		_, k, err := ed25519.GenerateKey(rand.Reader)
+		return k, err
+	}
+	if c, ok := softwareCurve(typ); ok {
+		return ecdsa.GenerateKey(c, rand.Reader)
+	}
+	return nil, fmt.Errorf("testphone: unsupported software key type %q", typ)
 }
 
 // AddMLDSAKey generates an ssh-mldsa-87 key (PROTOCOL.md §8.1).
@@ -156,8 +219,19 @@ func (p *Phone) now() time.Time {
 
 // Info is the phone record sent in pair_confirm / phone_update.
 func (p *Phone) Info() msg.PhoneInfo {
-	return msg.PhoneInfo{ID: p.ID(), Name: p.Name, KEM: p.Identity.KEMPublic(), Sig: p.Identity.SigPublic(),
-		APNs: p.APNs, APNsEnv: p.APNsEnv}
+	return msg.PhoneInfo{ID: p.ID(), Name: p.Name, KEM: p.Identity.KEMPublic(), Sig: p.Identity.SigPublic()}
+}
+
+// grant signs a push grant for desktopID, or returns nil with NoGrant.
+func (p *Phone) grant(desktopID string) (*msg.Grant, error) {
+	if p.NoGrant {
+		return nil, nil
+	}
+	g, err := msg.SignGrant(p.Identity, desktopID, p.now())
+	if err != nil {
+		return nil, err
+	}
+	return &g, nil
 }
 
 // KeyInfos lists the phone's keys.
@@ -166,7 +240,7 @@ func (p *Phone) KeyInfos() []msg.KeyInfo {
 	defer p.mu.Unlock()
 	out := make([]msg.KeyInfo, 0, len(p.Keys))
 	for _, k := range p.Keys {
-		out = append(out, msg.KeyInfo{Name: k.Name, Blob: k.Blob(), Policy: k.Policy})
+		out = append(out, msg.KeyInfo{Name: k.Name, Blob: k.Blob(), Policy: k.Policy, Storage: k.Storage})
 	}
 	return out
 }
@@ -205,7 +279,11 @@ func (p *Phone) PairConfirm(pl msg.PairPayload) (*proto.Envelope, error) {
 	if p.now().Unix() > pl.Exp {
 		return nil, errors.New("testphone: pairing code expired")
 	}
-	pt, err := json.Marshal(msg.PairConfirm{Secret: pl.Secret, Phone: p.Info(), Keys: p.KeyInfos()})
+	g, err := p.grant(peer.ID)
+	if err != nil {
+		return nil, err
+	}
+	pt, err := json.Marshal(msg.PairConfirm{Secret: pl.Secret, Phone: p.Info(), Keys: p.KeyInfos(), Grant: g})
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +295,8 @@ func (p *Phone) PairConfirm(pl msg.PairPayload) (*proto.Envelope, error) {
 	if p.desktops == nil {
 		p.desktops = map[string]*Desktop{}
 	}
-	p.desktops[peer.ID] = &Desktop{ID: peer.ID, Name: pl.Name, Peer: peer, Endpoints: pl.Endpoints, Relay: pl.Relay}
+	p.desktops[peer.ID] = &Desktop{ID: peer.ID, Name: pl.Name, Peer: peer, Endpoints: pl.Endpoints, Relay: pl.Relay,
+		secret: bytes.Clone(pl.Secret)}
 	p.mu.Unlock()
 	return env, nil
 }
@@ -228,7 +307,11 @@ func (p *Phone) PhoneUpdate(desktopID string) (*proto.Envelope, error) {
 	if d == nil {
 		return nil, ErrUnknownDesktop
 	}
-	pt, err := json.Marshal(msg.PhoneUpdate{Phone: p.Info(), Keys: p.KeyInfos()})
+	g, err := p.grant(desktopID)
+	if err != nil {
+		return nil, err
+	}
+	pt, err := json.Marshal(msg.PhoneUpdate{Phone: p.Info(), Keys: p.KeyInfos(), Grant: g})
 	if err != nil {
 		return nil, err
 	}
@@ -243,6 +326,9 @@ func (p *Phone) OpenSignRequest(env *proto.Envelope) (msg.SignRequest, *Desktop,
 	d := p.Desktop(env.From)
 	if d == nil {
 		return msg.SignRequest{}, nil, ErrUnknownDesktop
+	}
+	if !p.IsConfirmed(d.ID) {
+		return msg.SignRequest{}, nil, ErrUnconfirmed
 	}
 	pt, err := proto.Open(p.Identity, d.Peer, env, p.now())
 	if err != nil {
@@ -359,7 +445,11 @@ func RelayURL(relay, desktopID string) string {
 // transport error or a 5xx moves on to the next endpoint / the relay
 // (PROTOCOL.md §6.2). It returns where the answer came from and its status.
 func Deliver(ctx context.Context, endpoints []string, relay, desktopID string, useRelay bool, env *proto.Envelope) (string, int, error) {
-	direct := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+	timeout := 5 * time.Second
+	if env.Kind == proto.KindPairConfirm {
+		timeout = 130 * time.Second // the desktop holds pair_confirm for the human decision (§5)
+	}
+	direct := &http.Client{Timeout: timeout, Transport: &http.Transport{
 		DialContext: (&dialer{timeout: 2 * time.Second}).DialContext,
 	}}
 	var lastErr error
@@ -391,4 +481,92 @@ func Deliver(ctx context.Context, endpoints []string, relay, desktopID string, u
 		lastErr = errors.New("testphone: no endpoint to deliver to")
 	}
 	return "", 0, lastErr
+}
+
+// ForgetDesktop removes a paired desktop (local half of unpairing, §3.4).
+func (p *Phone) ForgetDesktop(id string) {
+	p.mu.Lock()
+	delete(p.desktops, id)
+	p.mu.Unlock()
+}
+
+// SAS is the 6-digit code this phone shows while pairing with desktopID
+// ("Confirm on your computer", §5).
+func (p *Phone) SAS(desktopID string) string {
+	d := p.Desktop(desktopID)
+	if d == nil {
+		return ""
+	}
+	return msg.SAS(desktopID, p.ID(), d.secret)
+}
+
+// ConfirmDesktop marks a desktop's pairing as confirmed.
+func (p *Phone) ConfirmDesktop(id string) {
+	p.mu.Lock()
+	if d, ok := p.desktops[id]; ok {
+		d.Confirmed, d.secret = true, nil
+	}
+	p.mu.Unlock()
+}
+
+// PairResult applies the HTTP answer to a held pair_confirm (§5 step 6):
+// 200 confirms, 403 removes, anything else (408) leaves it unconfirmed.
+func (p *Phone) PairResult(desktopID string, code int) {
+	switch code {
+	case http.StatusOK:
+		p.ConfirmDesktop(desktopID)
+	case http.StatusForbidden:
+		p.ForgetDesktop(desktopID)
+	}
+}
+
+// HandlePairAck applies a pair_ack from a desktop known to this phone.
+func (p *Phone) HandlePairAck(env *proto.Envelope) error {
+	if env.Kind != proto.KindPairAck {
+		return fmt.Errorf("testphone: unexpected kind %q", env.Kind)
+	}
+	d := p.Desktop(env.From)
+	if d == nil {
+		return ErrUnknownDesktop
+	}
+	pt, err := proto.Open(p.Identity, d.Peer, env, p.now())
+	if err != nil {
+		return err
+	}
+	var ack msg.PairAck
+	if err := json.Unmarshal(pt, &ack); err != nil {
+		return err
+	}
+	switch ack.Status {
+	case msg.PairAckPaired:
+		p.ConfirmDesktop(d.ID)
+	case msg.PairAckDeclined:
+		p.ForgetDesktop(d.ID)
+	default:
+		return fmt.Errorf("testphone: unknown pair_ack status %q", ack.Status)
+	}
+	return nil
+}
+
+// HandleEnvelope processes a desktop -> phone envelope from a push: a
+// sign_request (returns the response, nil for Ignore) or a pair_ack (nil).
+func (p *Phone) HandleEnvelope(env *proto.Envelope) (*proto.Envelope, error) {
+	switch env.Kind {
+	case proto.KindPairAck:
+		return nil, p.HandlePairAck(env)
+	case proto.KindPairRevoke:
+		return nil, p.HandlePairRevoke(env)
+	case proto.KindSignRequest:
+		resp, _, err := p.HandleSignRequest(env)
+		return resp, err
+	}
+	return nil, fmt.Errorf("testphone: unexpected kind %q", env.Kind)
+}
+
+// IsConfirmed reports whether a desktop is paired and confirmed.
+func (p *Phone) IsConfirmed(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	d, ok := p.desktops[id]
+	return ok && d.Confirmed
 }

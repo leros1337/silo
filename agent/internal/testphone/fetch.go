@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/leros1337/silo/agent/internal/msg"
-	"github.com/leros1337/silo/agent/internal/proto"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
 )
 
 // StashURL is the relay stash URL for one envelope.

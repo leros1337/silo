@@ -15,10 +15,12 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/term"
+
 	"github.com/leros1337/silo/agent/internal/config"
 	"github.com/leros1337/silo/agent/internal/identity"
-	"github.com/leros1337/silo/agent/internal/proto"
 	"github.com/leros1337/silo/agent/internal/secretstore"
+	"github.com/leros1337/silo/proto/go/proto"
 )
 
 var version = "dev" // set with -ldflags "-X main.version=..."
@@ -26,7 +28,7 @@ var version = "dev" // set with -ldflags "-X main.version=..."
 const usage = `usage: silo-agent [--home DIR] <command> [flags]
 
 commands:
-  init      create the desktop identity and config, print the relay DESKTOPS entry
+  init      create the desktop identity and config, check the relay (default: public relay)
   run       run the agent daemon (SSH agent + inbox + relay connection)
   pair      pair a phone (shows a QR code)
   status    show configuration, daemon and paired phones
@@ -45,9 +47,17 @@ func main() {
 // env is what every subcommand gets.
 type env struct {
 	dir    string
+	stdin  io.Reader
+	isTTY  bool // stdin is a terminal (pair asks the user to compare codes)
 	stdout io.Writer
 	stderr io.Writer
 }
+
+// stdinReader / stdinIsTTY are replaced in tests.
+var (
+	stdinReader io.Reader = os.Stdin
+	stdinIsTTY            = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+)
 
 func (e *env) paths() config.Paths { return config.Paths{Dir: e.dir} }
 
@@ -75,7 +85,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 		}
 		dir = d
 	}
-	e := &env{dir: dir, stdout: stdout, stderr: stderr}
+	e := &env{dir: dir, stdin: stdinReader, isTTY: stdinIsTTY(), stdout: stdout, stderr: stderr}
 	cmds := map[string]func(*env, []string) error{
 		"init": cmdInit, "run": cmdRun, "pair": cmdPair, "status": cmdStatus,
 		"keys": cmdKeys, "unpair": cmdUnpair, "version": cmdVersion, "service": cmdService,

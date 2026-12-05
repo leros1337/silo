@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/leros1337/silo/agent/internal/msg"
+	"github.com/leros1337/silo/proto/go/msg"
 )
 
 // maxParents bounds how far up the process tree Describe walks.

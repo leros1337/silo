@@ -18,10 +18,10 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/leros1337/silo/agent/internal/broker"
-	"github.com/leros1337/silo/agent/internal/msg"
 	"github.com/leros1337/silo/agent/internal/peer"
-	"github.com/leros1337/silo/agent/internal/sshwire"
 	"github.com/leros1337/silo/agent/internal/store"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 // ErrNotSupported is returned for key management operations: keys live on the phone.
@@ -135,7 +135,7 @@ func (a *connAgent) List() ([]*agent.Key, error) {
 				continue
 			}
 			out = append(out, &agent.Key{Format: alg, Blob: k.Blob,
-				Comment: fmt.Sprintf("%s (silo: %s)", k.Name, p.Name)})
+				Comment: keyComment(k, p.Name)})
 		}
 	}
 	return out, nil
@@ -222,3 +222,11 @@ func (a *connAgent) RemoveAll() error               { return ErrNotSupported }
 func (a *connAgent) Lock([]byte) error              { return ErrNotSupported }
 func (a *connAgent) Unlock([]byte) error            { return ErrNotSupported }
 func (a *connAgent) Signers() ([]ssh.Signer, error) { return nil, ErrNotSupported }
+
+// keyComment is the comment ssh-add -l shows for a key.
+func keyComment(k store.Key, phone string) string {
+	if k.Software() {
+		return fmt.Sprintf("%s (silo: %s, software key)", k.Name, phone)
+	}
+	return fmt.Sprintf("%s (silo: %s)", k.Name, phone)
+}

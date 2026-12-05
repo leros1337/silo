@@ -16,17 +16,19 @@ import (
 
 	"github.com/leros1337/silo/agent/internal/config"
 	"github.com/leros1337/silo/agent/internal/fakerelay"
-	"github.com/leros1337/silo/agent/internal/msg"
-	"github.com/leros1337/silo/agent/internal/proto"
-	"github.com/leros1337/silo/agent/internal/sshwire"
 	"github.com/leros1337/silo/agent/internal/testphone"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 // relayed runs the production push path: the daemon's own pusher talks to a
 // fake relay; inline pushes and fetch pushes are handed to the test phone.
 type relayed struct {
 	*env
-	fr *fakerelay.Relay
+	fr      *fakerelay.Relay
+	url     string
+	revokes int // pair_revoke pushes the phone received
 
 	mu        sync.Mutex
 	inline    int
@@ -36,7 +38,12 @@ type relayed struct {
 
 func startRelayed(t *testing.T, mods ...func(*config.Config)) *relayed {
 	t.Helper()
-	r := &relayed{fr: fakerelay.New(fakerelay.Options{})}
+	return startRelayedWith(t, fakerelay.Options{}, mods...)
+}
+
+func startRelayedWith(t *testing.T, o fakerelay.Options, mods ...func(*config.Config)) *relayed {
+	t.Helper()
+	r := &relayed{fr: fakerelay.New(o)}
 	answer := func(resp *proto.Envelope, req msg.SignRequest, from string) {
 		if resp == nil {
 			return
@@ -47,6 +54,19 @@ func startRelayed(t *testing.T, mods ...func(*config.Config)) *relayed {
 		}
 	}
 	r.fr.OnPush = func(_, _ string, envl *proto.Envelope) error {
+		if envl.Kind == proto.KindPairAck {
+			r.recordAck(envl)
+			return nil
+		}
+		if envl.Kind == proto.KindPairRevoke {
+			r.mu.Lock()
+			r.revokes++
+			r.mu.Unlock()
+			if err := r.phone.HandlePairRevoke(envl); err != nil {
+				t.Errorf("pair_revoke: %v", err)
+			}
+			return nil
+		}
 		r.mu.Lock()
 		r.inline++
 		r.mu.Unlock()
@@ -78,9 +98,12 @@ func startRelayed(t *testing.T, mods ...func(*config.Config)) *relayed {
 		return nil
 	}
 	srv := httptest.NewServer(r.fr)
+	r.url = srv.URL
 	t.Cleanup(srv.Close)
 	r.env = start(t, 10*time.Second, nil, srv.URL, mods...)
-	r.fr.AddDesktop(r.d.Identity().Peer())
+	if err := r.phone.Register(context.Background(), srv.URL); err != nil {
+		t.Fatal(err)
+	}
 	return r
 }
 

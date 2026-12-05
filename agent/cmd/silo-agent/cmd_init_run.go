@@ -7,19 +7,22 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/leros1337/silo/agent/internal/config"
 	"github.com/leros1337/silo/agent/internal/daemon"
 	"github.com/leros1337/silo/agent/internal/identity"
 	"github.com/leros1337/silo/agent/internal/logfile"
-	"github.com/leros1337/silo/agent/internal/proto"
+	"github.com/leros1337/silo/agent/internal/relay"
 	"github.com/leros1337/silo/agent/internal/service"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/relayapi"
 )
 
 func cmdInit(e *env, args []string) error {
 	fs := newFlags(e, "init")
-	relayURL := fs.String("relay", "", "relay Worker base URL (https://…workers.dev)")
+	relayURL := fs.String("relay", "", "relay Worker base URL, or \"off\" for none (default "+config.DefaultRelayURL+" on first init)")
 	listen := fs.String("listen", "", "inbox listen IP (default: this machine's Tailscale addresses)")
 	name := fs.String("name", "", "desktop name shown on the phone (default: hostname)")
 	port := fs.Int("port", 0, "inbox port (default 7465)")
@@ -30,11 +33,18 @@ func cmdInit(e *env, args []string) error {
 	if err := parse(fs, args); err != nil {
 		return err
 	}
+	_, statErr := os.Stat(e.paths().Config())
+	fresh := os.IsNotExist(statErr)
 	cfg, err := config.Load(e.dir)
 	if err != nil {
 		return err
 	}
-	if *relayURL != "" {
+	switch {
+	case *relayURL == "off":
+		cfg.RelayURL = ""
+	case *relayURL == "" && fresh:
+		cfg.RelayURL = config.DefaultRelayURL
+	case *relayURL != "":
 		u, err := url.Parse(*relayURL)
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 			return usageError{fmt.Sprintf("invalid --relay URL %q", *relayURL)}
@@ -78,18 +88,55 @@ func cmdInit(e *env, args []string) error {
 	e.printf("  desktop:  %s\n  id:       %s\n  identity: %s (%s)\n  config:   %s\n",
 		cfg.Name, id.ID(), backend.Name(), backend.Location(), e.paths().Config())
 	if cfg.RelayURL == "" {
-		e.printf("  relay:    not configured (set with `silo-agent init --relay https://…`)\n")
+		e.printf("  relay:    not configured (set with `silo-agent init --relay https://…`)\n\n")
 	} else {
-		e.printf("  relay:    %s\n", cfg.RelayURL)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		info, err := relayInfoFunc(ctx, cfg.RelayURL)
+		cancel()
+		switch {
+		case err != nil:
+			e.printf("  relay:    %s (unreachable: %v)\n", cfg.RelayURL, err)
+			e.printf("\nIf this relay is private, its operator must allowlist this desktop\n"+
+				"(Worker DESKTOPS secret / relayd allowed_desktops); public relays need nothing:\n\n  DESKTOPS: %s\n\n", allowlistEntry(id))
+		case info.Mode == relayapi.ModePrivate:
+			e.printf("  relay:    %s (%s)\n", cfg.RelayURL, describeRelay(info))
+			e.printf("\nThis relay is private: ask its operator to add this desktop to the allowlist\n"+
+				"(Worker DESKTOPS secret / relayd allowed_desktops):\n\n  DESKTOPS: %s\n\n", allowlistEntry(id))
+		default:
+			e.printf("  relay:    %s (%s)\n\n", cfg.RelayURL, describeRelay(info))
+		}
+		if err == nil && info.Push == relayapi.PushNone {
+			e.printf("warning: this relay sends no notifications, so phones are not woken for requests.\n\n")
+		}
 	}
-	e.printf("\nAdd this desktop to the relay Worker's DESKTOPS secret (merge into the JSON object):\n\n  %s\n\n",
-		desktopsEntry(id))
 	e.printf("Next: `silo-agent service install` (or keep `silo-agent run` running), then `silo-agent pair`.\n")
 	return nil
 }
 
-func desktopsEntry(id *proto.Identity) string {
-	return fmt.Sprintf(`{"%s":"%s"}`, id.ID(), proto.EncodeB64(id.SigPublic()))
+// allowlistEntry is this desktop's entry for a private relay's allowlist
+// (a JSON array of desktop ids, PROTOCOL.md §6.4).
+func allowlistEntry(id *proto.Identity) string {
+	return fmt.Sprintf(`["%s"]`, id.ID())
+}
+
+// relayInfoFunc fetches GET /v1/info (replaced in tests).
+var relayInfoFunc = func(ctx context.Context, url string) (relayapi.Info, error) {
+	return (&relay.Client{BaseURL: url}).Info(ctx)
+}
+
+// describeRelay summarises /v1/info for humans.
+func describeRelay(info relayapi.Info) string {
+	s := fmt.Sprintf("%s, push %s", info.Mode, info.Push)
+	if info.Push == relayapi.PushUpstream && info.Upstream != "" {
+		s += " via " + info.Upstream
+	}
+	if len(info.APNsTopics) > 0 {
+		s += ", topics " + strings.Join(info.APNsTopics, ",")
+	}
+	if info.Impl != "" {
+		s += ", " + info.Impl + " " + info.Version
+	}
+	return s
 }
 
 func cmdRun(e *env, args []string) error {

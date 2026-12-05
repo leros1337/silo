@@ -12,11 +12,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/leros1337/silo/agent/internal/msg"
-	"github.com/leros1337/silo/agent/internal/proto"
 	"github.com/leros1337/silo/agent/internal/ratelimit"
-	"github.com/leros1337/silo/agent/internal/sshwire"
 	"github.com/leros1337/silo/agent/internal/store"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 var (
@@ -38,6 +38,8 @@ var (
 	// ErrClientDisconnected is the cancel cause used when the SSH client
 	// hangs up while its request is pending.
 	ErrClientDisconnected = errors.New("silo: client disconnected, request cancelled")
+	// ErrPhoneUnpaired fails requests to a phone that unpaired this desktop.
+	ErrPhoneUnpaired = errors.New("silo: the phone unpaired this desktop")
 )
 
 const (
@@ -85,6 +87,7 @@ type pending struct {
 	phoneID string
 	env     *proto.Envelope       // served at GET /v1/outbox/{id} (fetch path)
 	ch      chan msg.SignResponse // buffered(1)
+	failed  chan error            // buffered(1): aborted by the desktop
 }
 
 // Broker tracks in-flight sign requests.
@@ -162,7 +165,7 @@ func (b *Broker) Sign(ctx context.Context, keyBlob, data []byte, flags uint32, s
 		return nil, err
 	}
 
-	p := &pending{phoneID: phone.ID, env: env, ch: make(chan msg.SignResponse, 1)}
+	p := &pending{phoneID: phone.ID, env: env, ch: make(chan msg.SignResponse, 1), failed: make(chan error, 1)}
 	if err := b.register(id, p, keyBlob, now); err != nil {
 		b.log.Warn("sign request refused", "key", key.Name, "phone", phone.Name, "err", err)
 		return nil, err
@@ -182,6 +185,9 @@ func (b *Broker) Sign(ctx context.Context, keyBlob, data []byte, flags uint32, s
 
 	var resp msg.SignResponse
 	select {
+	case err := <-p.failed:
+		log.Info("sign request aborted", "err", err)
+		return nil, err
 	case resp = <-p.ch:
 	case <-ctx.Done():
 		cause := context.Cause(ctx)
@@ -232,6 +238,22 @@ func (b *Broker) Deliver(from, id string, resp msg.SignResponse) error {
 	delete(b.pending, id)
 	p.ch <- resp // buffered, and we are the only sender (entry removed above)
 	return nil
+}
+
+// FailPhone aborts every pending request to phoneID with err (the phone
+// unpaired this desktop) and reports how many it ended.
+func (b *Broker) FailPhone(phoneID string, err error) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for id, p := range b.pending {
+		if p.phoneID == phoneID {
+			delete(b.pending, id)
+			p.failed <- err // buffered; the entry is gone so nobody else sends
+			n++
+		}
+	}
+	return n
 }
 
 // Outbox returns the sealed sign_request of a still-pending request

@@ -7,9 +7,9 @@ and sent to the phone for approval. The wire protocol is `../proto/PROTOCOL.md`.
 ## Use
 
 ```sh
-silo-agent init --relay https://silo-relay.example.workers.dev   # prints the DESKTOPS entry for the Worker
+silo-agent init                    # relay defaults to https://silo-relay.neechan.pro (--relay URL|off)
 silo-agent service install [--set-env]                           # start at login (or run `silo-agent run` yourself)
-silo-agent pair                                                  # scan the QR code with the Silo app
+silo-agent pair                                                  # scan the QR, then confirm the code on both screens
 silo-agent keys --email you@example.com                          # public keys + git / SSH_AUTH_SOCK setup
 silo-agent status
 ```
@@ -19,8 +19,105 @@ Config lives in `~/Library/Application Support/silo` (macOS), `%AppData%\silo`
 overrides it. The inbox listens on the Tailscale addresses by default (port
 7465). Set `listen_addr` / `endpoints` in `config.json` to change that.
 
+### Relay
+
+The relay (PROTOCOL.md §6.2–§6.7) wakes the phone and carries replies when
+Tailscale can't. It is the public instance by default, or self-hosted
+(`relayd/`) with `init --relay https://relay.example.com`. `init` and
+`status` show what `GET /v1/info` reports:
+
+- **mode**: `public` relays need no setup. A `private` relay only serves
+  allowlisted desktops: `init` then prints this desktop's id for the operator
+  (Worker `DESKTOPS` secret / relayd `allowed_desktops`).
+- **push**: `direct` (the relay sends APNs), `upstream` (it forwards to
+  another relay; the agent then sends only fetch notices, never the envelope),
+  or `none` (no notifications: the agent warns that phones won't be woken).
+
+The desktop never sees the phone's APNs token. The phone registers it with the
+relay and hands the desktop a signed **push grant** at pairing (and in
+`phone_update`). A phone paired without a grant (it couldn't reach a relay)
+gets no notifications: sign requests fail at once with "phone has not
+authorised push through the relay; open Silo on the phone". If the phone
+revokes the desktop, pushes fail with "push grant rejected (re-pair or open
+Silo on the phone)". Records written by older agents are migrated on load:
+the stored APNs token is dropped.
+
 Only one agent runs per socket or pipe. A second `run` exits with
 "silo-agent already running" and never removes a live socket.
+
+### Pairing
+
+`silo-agent pair` prints this desktop's **fingerprint** (e.g. `6020-0D67-F930-6555`)
+above the QR code. The phone shows it too, so you can check you are pairing
+the right computer. After the phone scans the code, the agent asks:
+
+```
+Phone "Lain's iPhone" (fingerprint 9B18-5973-2A8B-DA0E) wants to pair. Code: 823 662. Does your phone show the same code? [y/N]
+```
+
+Only `y` / `yes` pairs. Anything else, no answer within 120 s, or Ctrl-D
+declines. A declined or timed-out pairing stores nothing, and the one-time
+code is spent either way. This stops a captured or photographed QR code from
+silently pairing someone else's phone: the prompt shows *their* phone's name
+and fingerprint, and their code won't match yours. The phone learns the
+result from its held request (`200` / `403` / `408`), or, when it paired via
+the relay, from a `pair_ack` push. `--yes` skips the question for scripted
+setups (with a warning). Without a terminal and without `--yes`, `pair`
+refuses. `status` and `keys` show each phone's fingerprint, and `status` also
+shows the desktop's own.
+
+### Which key is used?
+
+When the phone has several keys and only some are authorised on a server:
+
+1. The agent lists the keys in the **phone's key order**, which stays stable
+   across restarts and `phone_update`. `ssh-add -l` shows it.
+2. OpenSSH, git and Go's `x/crypto/ssh` first send a signature-less
+   *query* for each key in that order (RFC 4252 §7, `SSH_MSG_USERAUTH_PK_OK`).
+   Only a key the server answers "OK" to is passed to the agent for signing.
+   Rejected keys never reach the phone, so you get exactly one approval
+   request, for the first key the server accepts.
+3. **Caveat, `MaxAuthTries`:** sshd counts every rejected key offer (default
+   6). If several unauthorised keys come before the right one, the server
+   disconnects ("Too many authentication failures") before trying it, and
+   nothing reaches the phone.
+
+To make a host use one specific key, pin it with its public key file. The
+private key stays on the phone; ssh matches the `.pub` against the agent:
+
+```sh
+silo-agent keys --write-pub ~/.ssh/silo     # writes <key name>.pub per key (0644, safe file names)
+```
+
+```
+# ~/.ssh/config
+Host github.com
+    IdentitiesOnly yes
+    IdentityFile ~/.ssh/silo/GitHub.pub
+```
+
+With `IdentitiesOnly yes`, only that key is offered and signed. This behaviour
+is pinned by end-to-end tests against an in-process SSH server using both the
+x/crypto client and the real `ssh` binary.
+
+### Unpairing
+
+Unpairing is mutual (PROTOCOL.md §4.5).
+- **`silo-agent unpair <phone>`** forgets the phone at once. If it holds a
+  push grant, it also pushes a `pair_revoke` to the phone through the relay.
+  If that can't be delivered now, a tombstone stays in `tombstones.json`
+  (listed by `status`). The daemon retries at startup and on every relay
+  reconnect, re-sealing each attempt, until the relay accepts it, reports the
+  phone or grant gone (404/403/410), or 7 days pass. Without a grant, the
+  phone is told nothing; it drops the pairing when it next tries to reach
+  this desktop. In-flight sign requests for that phone fail within
+  a second (the daemon notices it vanish from `phones.json`).
+- **When the phone unpairs**, its `pair_revoke` removes it here immediately:
+  its keys leave `ssh-add -l`, its pending sign requests fail, and its grant
+  is deleted.
+
+Either way, envelopes from a removed peer are rejected like any unknown
+sender's.
 
 ### Identity storage
 
@@ -91,6 +188,22 @@ stashed in the relay for 120 s. The push then carries only
 `{from, to, id, endpoints, relay}`, and the phone fetches the envelope from the
 endpoints first, then the relay stash. P-256 requests still go inline.
 
+### Software keys
+
+The phone can also hold software keys (PROTOCOL.md §8.2), generated or
+imported: `ssh-ed25519` and `ecdsa-sha2-nistp256/384/521`. They are encrypted
+on the phone but live outside the Secure Enclave and can be exported. The agent
+signs with them exactly like other keys, verifies the returned signatures, and
+labels them everywhere:
+- `ssh-add -l` shows `<name> (silo: <phone>, software key)`.
+- `silo-agent keys`, `status` and `pair` show "software key, not
+  hardware-protected".
+
+Stock OpenSSH and GitHub accept these types (unlike `ssh-mldsa-87`). The git
+setup hints still prefer a Secure Enclave key. Vectors (throwaway keys,
+including OpenSSH files made by `ssh-keygen`) are in
+`proto/vectors/software_keys.json`.
+
 ### Network behaviour and limits
 
 - **Tailscale changes:** with `listen_addr` unset, the agent re-checks its
@@ -113,8 +226,11 @@ endpoints first, then the relay stash. P-256 requests still go inline.
   429, because a 4xx is final for the phone while a 5xx makes it fall back to
   the relay. Server timeouts: header 5 s, read 10 s, write 10 s, idle 60 s;
   headers ≤ 8 KiB.
-- **Relay WebSocket:** at most 20 envelopes/s are processed; the excess is
-  dropped and logged.
+- **Relay WebSocket:** limited per sender. Envelopes from a paired phone with
+  a valid signature use that phone's bucket (20/s, burst 40). Everything else
+  (unknown senders, bad signatures, `pair_confirm`) shares one small bucket
+  (5/s, burst 10), so junk aimed at this desktop can't crowd out your phones'
+  replies. Drops are logged at most every 10 s, with counts per class.
 - **Local sign requests:** at most `max_pending_requests` (default 8) can wait
   for the phone at once, and each key allows `sign_requests_per_minute`
   (default 30, burst 10). Requests over either limit fail immediately
@@ -124,9 +240,10 @@ endpoints first, then the relay stash. P-256 requests still go inline.
 ## Develop without an iPhone
 
 `silo-fakephone` is a software phone. Its `relay` command also runs a local
-fake relay Worker (same request signing, WebSocket, and `/v1/relay/{id}`
-forwarding as the real one), so the whole push → approve → reply path runs on
-loopback:
+fake relay with the real API (device signatures, phone registration, push
+grants and revocation, info, stash, WebSocket and `/v1/relay/{id}`
+forwarding), so the whole register → grant → push → approve → reply path runs
+on loopback:
 
 ```sh
 cd agent
@@ -134,16 +251,17 @@ export SILO_HOME=/tmp/silo-dev/home SILO_FAKEPHONE_STATE=/tmp/silo-dev/phone.jso
 
 # 1. desktop config pointing at the fake relay, inbox on loopback
 go run ./cmd/silo-agent init --identity-store file --relay http://127.0.0.1:8787 --listen 127.0.0.1 --socket /tmp/silo-dev/agent.sock
-#    -> copy the printed {"<id>":"<key>"} DESKTOPS entry
 
-# 2. terminal A: fake relay + phone; it prompts y/n for each request (--mode auto|deny|error|ignore)
-go run ./cmd/silo-fakephone relay --desktops '{"<id>":"<key>"}' --mode ask
+# 2. terminal A: fake relay + phone; it prompts y/n for each request (--mode auto|deny|error|ignore).
+#    --relay-mode private --allow <desktop id> and --push upstream|none emulate other relay setups.
+go run ./cmd/silo-fakephone relay --mode ask
 
 # 3. terminal B: the daemon
 go run ./cmd/silo-agent run --log-level debug
 
 # 4. terminal C: pair, then hand the printed silo:// URL to the fake phone
-go run ./cmd/silo-agent pair --no-qr
+#    (it registers its push token at the relay from the QR and sends a grant; --no-grant to skip)
+go run ./cmd/silo-agent pair --no-qr          # answer y once the fake phone prints the same code
 go run ./cmd/silo-fakephone pair 'silo://pair?p=...'
 
 # 5. use it
@@ -153,7 +271,8 @@ echo hi > /tmp/silo-dev/msg && ssh-keygen -Y sign -n git -f /tmp/silo-dev/key.pu
 ```
 
 Other fake-phone commands: `show` (id, keys, paired desktops),
-`update --add-key NAME [--type mldsa]` (sends `phone_update`; `--type mldsa` adds an `ssh-mldsa-87` key, whose requests take the fetch path), and `respond` (answers envelopes
+`unpair <desktop>` (revokes the grant at the relay and forgets the desktop),
+`update --add-key NAME [--type mldsa]` (re-registers, sends `phone_update` with a fresh grant; `--type mldsa` adds an `ssh-mldsa-87` key, whose requests take the fetch path), and `respond` (answers envelopes
 read from stdin as a bare envelope, a `/v1/push` body or an APNs payload).
 The fake phone answers like the app does: each `reply.endpoints` entry first,
 then `POST /v1/relay/{id}` when `reply.relay` is true. To test the

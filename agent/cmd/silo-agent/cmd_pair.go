@@ -14,15 +14,21 @@ import (
 
 	"github.com/leros1337/silo/agent/internal/daemon"
 	"github.com/leros1337/silo/agent/internal/pairing"
-	"github.com/leros1337/silo/agent/internal/sshwire"
 	"github.com/leros1337/silo/agent/internal/store"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 func cmdPair(e *env, args []string) error {
 	fs := newFlags(e, "pair")
 	noQR := fs.Bool("no-qr", false, "print only the silo:// URL")
+	autoYes := fs.Bool("yes", false, "confirm the phone without asking (for scripts; prints a warning)")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	if !*autoYes && !e.isTTY {
+		return errors.New("stdin is not a terminal: pairing asks you to compare the code shown on the phone. " +
+			"Run `silo-agent pair` in a terminal, or pass --yes for unattended setups")
 	}
 	cfg, id, err := e.load(false)
 	if err != nil {
@@ -57,34 +63,50 @@ func cmdPair(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	e.printf("Desktop %q, fingerprint %s\n", cfg.Name, msg.Fingerprint(id.SigPublic()))
+	e.printf("Check that your phone shows this fingerprint before you tap Pair.\n\n")
 	if !*noQR {
 		pairing.RenderQR(e.stdout, link)
 	}
 	e.printf("Scan with the Silo app on your iPhone, or open this link on it:\n\n%s\n\n", link)
-	e.printf("The code is single-use and expires at %s. Waiting for the phone… (Ctrl-C to cancel)\n",
+	e.printf("The code is single-use and expires at %s. Waiting for the phone… (Ctrl-C to cancel)\n\n",
 		time.Unix(sess.Exp, 0).Format("15:04:05"))
 
-	phoneID, err := pairing.Wait(ctx, path, 500*time.Millisecond, nil)
+	cand, ok, err := pairing.AwaitAndConfirm(ctx, pairing.PromptOptions{Path: path, Secret: secret, DesktopID: id.ID(),
+		In: e.stdin, Out: e.stdout, AutoYes: *autoYes})
 	switch {
 	case errors.Is(err, pairing.ErrExpired):
 		return errors.New("pairing code expired; run `silo-agent pair` again")
 	case errors.Is(err, context.Canceled):
 		return errors.New("pairing cancelled")
+	case errors.Is(err, pairing.ErrNotAwaiting):
+		return errors.New("the daemon gave up waiting for your answer; nothing was paired")
 	case err != nil:
 		return err
+	case !ok:
+		return errors.New("pairing declined; nothing was paired")
 	}
+
+	// The daemon stores the confirmed phone (it is the only writer).
 	st, err := store.Open(e.paths().Phones())
 	if err != nil {
 		return err
 	}
-	p, ok := st.Get(phoneID)
-	if !ok {
-		e.printf("Paired with phone %s.\n", phoneID)
-		return nil
+	deadline := time.Now().Add(15 * time.Second)
+	var p store.Phone
+	for {
+		if got, found := st.Get(cand.ID); found && got.PairedAt.Unix() >= sess.Created {
+			p = got
+			break
+		}
+		if time.Now().After(deadline) {
+			return errors.New("confirmed, but the daemon did not store the phone; is `silo-agent run` running?")
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
-	e.printf("\nPaired with %q (%d key(s)):\n", p.Name, len(p.Keys))
+	e.printf("\nPaired with %q (fingerprint %s), %d key(s):\n", p.Name, msg.Fingerprint(p.Sig), len(p.Keys))
 	for _, k := range p.Keys {
-		e.printf("  - %s  %s  (%s)\n", k.Name, sshwire.Fingerprint(k.Blob), k.Policy)
+		e.printf("  - %s  %s  (%s)\n", k.Name, sshwire.Fingerprint(k.Blob), keyLabel(k.Policy, k.Storage))
 	}
 	e.printf("\nRun `silo-agent keys` for the public keys and git/ssh setup.\n")
 	return nil

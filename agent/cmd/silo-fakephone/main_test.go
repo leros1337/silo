@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leros1337/silo/agent/internal/msg"
-	"github.com/leros1337/silo/agent/internal/proto"
-	"github.com/leros1337/silo/agent/internal/sshwire"
 	"github.com/leros1337/silo/agent/internal/testphone"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 func TestParseEnvelopeLineAcceptsAllShapes(t *testing.T) {

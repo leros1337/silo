@@ -21,9 +21,9 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/leros1337/silo/agent/internal/broker"
-	"github.com/leros1337/silo/agent/internal/msg"
-	"github.com/leros1337/silo/agent/internal/sshwire"
 	"github.com/leros1337/silo/agent/internal/store"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 type fakeKeys struct{ phones []store.Phone }
@@ -347,5 +347,23 @@ func TestMLDSAKeyListAndSign(t *testing.T) {
 	}
 	if err := pub.Verify(data, sig); err != nil {
 		t.Fatalf("x/crypto verify: %v", err)
+	}
+}
+
+func TestSoftwareKeyComment(t *testing.T) {
+	k, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	blob, _ := sshwire.PublicKeyBlobFor(&k.PublicKey)
+	srv := &Server{
+		Keys: fakeKeys{phones: []store.Phone{{Name: "iPhone", Keys: []store.Key{
+			{Name: "Legacy", Blob: blob, Storage: msg.StorageSoftware},
+		}}}},
+		Signer: &fakeSigner{}, PeerInfo: func(net.Conn) *msg.Process { return nil },
+	}
+	a, b := net.Pipe()
+	defer a.Close()
+	go srv.ServeConn(context.Background(), b)
+	keys, err := agent.NewClient(a).List()
+	if err != nil || len(keys) != 1 || keys[0].Comment != "Legacy (silo: iPhone, software key)" || keys[0].Format != sshwire.KeyECDSA384 {
+		t.Fatalf("%+v %v", keys, err)
 	}
 }

@@ -4,13 +4,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/leros1337/silo/proto/go/msg"
 )
 
 func phone(id string, blobs ...string) Phone {
-	p := Phone{ID: id, Name: "phone " + id, KEM: []byte{4}, Sig: []byte{4}, APNs: "abcd", APNsEnv: "development",
+	p := Phone{ID: id, Name: "phone " + id, KEM: []byte{4}, Sig: []byte{4}, Grant: &msg.Grant{V: 1, Phone: id, Desktop: "d", IAT: 1, Sig: make([]byte, 64)},
 		PairedAt: time.Unix(1764800000, 0).UTC()}
 	for _, b := range blobs {
 		p.Keys = append(p.Keys, Key{Name: "key " + b, Blob: []byte(b), Policy: "presence"})
@@ -115,5 +118,38 @@ func TestConcurrentAccess(t *testing.T) {
 	wg.Wait()
 	if len(s.Phones()) != 8 {
 		t.Fatalf("phones %d", len(s.Phones()))
+	}
+}
+
+func TestGrantRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "phones.json")
+	s, _ := Open(path)
+	_ = s.Put(phone("a", "k1"))
+	reader, _ := Open(path)
+	p, _ := reader.Get("a")
+	if p.Grant == nil || p.Grant.Phone != "a" || len(p.Grant.Sig) != 64 {
+		t.Fatalf("grant lost: %+v", p.Grant)
+	}
+}
+
+// Records written before relay grants carried the APNs token; the desktop
+// must not keep it (PROTOCOL.md §3.4).
+func TestMigrationDropsAPNsFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "phones.json")
+	old := `{"phones":[{"id":"a","name":"n","kem":"BA","sig":"BA","apns":"deadbeef","apns_env":"production","keys":[],"paired_at":"2026-12-01T00:00:00Z"}]}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := s.Get("a")
+	if !ok || p.Name != "n" || p.Grant != nil {
+		t.Fatalf("record %+v", p)
+	}
+	raw, _ := os.ReadFile(path)
+	if strings.Contains(string(raw), "apns") || strings.Contains(string(raw), "deadbeef") {
+		t.Fatalf("old fields still on disk: %s", raw)
 	}
 }

@@ -1,11 +1,11 @@
-// Package relay is the client for the Silo relay Worker (PROTOCOL.md §6.2):
-// signed push requests and the desktop's inbound WebSocket.
+// Package relay is the desktop's client for the Silo relay (PROTOCOL.md
+// §6.2–§6.5): grant-carrying pushes, the stash, relay info and the inbound
+// WebSocket. Request signing is relayapi.Sign (X-Silo-Key headers).
 package relay
 
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,72 +20,34 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/leros1337/silo/agent/internal/msg"
-	"github.com/leros1337/silo/agent/internal/proto"
-)
-
-// Request authentication headers.
-const (
-	HeaderDevice    = "X-Silo-Device"
-	HeaderTimestamp = "X-Silo-Timestamp"
-	HeaderSignature = "X-Silo-Signature"
-	// MaxSkew is the Worker's accepted |now - ts|.
-	MaxSkew = 60 * time.Second
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/relayapi"
 )
 
 var (
-	ErrTokenInvalid = errors.New("relay: phone push token invalid (open Silo on the phone or re-pair)")
-	ErrTooLarge     = errors.New("relay: push payload too large")
-	ErrRejected     = errors.New("relay: request rejected")
-	ErrAuth         = errors.New("relay: bad request signature")
+	ErrGrantRejected = errors.New("relay: push grant rejected (re-pair or open Silo on the phone)")
+	ErrNotRegistered = errors.New("relay: phone not registered with the relay (open Silo on the phone)")
+	ErrTokenInvalid  = errors.New("relay: the phone's push token is gone (open Silo on the phone)")
+	ErrTooLarge      = errors.New("relay: push payload too large")
+	ErrRateLimited   = errors.New("relay: rate limited")
+	ErrRejected      = errors.New("relay: request rejected")
+	ErrUnauthorized  = errors.New("relay: unauthorized (on a private relay, ask its operator to allow this desktop id)")
 )
 
-// SigInput is the string a desktop signs for a relay request.
-func SigInput(method, path, device string, ts int64, body []byte) string {
-	h := sha256.Sum256(body)
-	return "silo/v1/req\n" + method + "\n" + path + "\n" + device + "\n" + strconv.FormatInt(ts, 10) + "\n" + proto.EncodeB64(h[:])
+// RateLimitError is a 429 with the relay's Retry-After.
+type RateLimitError struct{ RetryAfter time.Duration }
+
+func (e *RateLimitError) Error() string {
+	if e.RetryAfter > 0 {
+		return fmt.Sprintf("relay: rate limited (retry after %s)", e.RetryAfter)
+	}
+	return "relay: rate limited"
 }
 
-// SignRequest adds the X-Silo-* headers to req (path only, no query).
-func SignRequest(req *http.Request, id *proto.Identity, body []byte, now time.Time) error {
-	ts := now.Unix()
-	sig, err := id.SignRaw([]byte(SigInput(req.Method, req.URL.Path, id.ID(), ts, body)))
-	if err != nil {
-		return err
-	}
-	req.Header.Set(HeaderDevice, id.ID())
-	req.Header.Set(HeaderTimestamp, strconv.FormatInt(ts, 10))
-	req.Header.Set(HeaderSignature, proto.EncodeB64(sig))
-	return nil
-}
+func (e *RateLimitError) Unwrap() error { return ErrRateLimited }
 
-// VerifyRequest is the Worker-side check (used by the fake relay in
-// cmd/silo-fakephone and by tests). It returns the authenticated device id.
-func VerifyRequest(r *http.Request, body []byte, lookup func(device string) (*proto.Peer, bool), now time.Time) (string, error) {
-	dev := r.Header.Get(HeaderDevice)
-	ts, err := strconv.ParseInt(r.Header.Get(HeaderTimestamp), 10, 64)
-	if err != nil {
-		return "", ErrAuth
-	}
-	skew := now.Sub(time.Unix(ts, 0))
-	if skew < -MaxSkew || skew > MaxSkew {
-		return "", ErrAuth
-	}
-	sig, err := proto.DecodeB64(r.Header.Get(HeaderSignature))
-	if err != nil {
-		return "", ErrAuth
-	}
-	peer, ok := lookup(dev)
-	if !ok || peer.ID != dev {
-		return "", ErrAuth
-	}
-	if !peer.VerifyRaw([]byte(SigInput(r.Method, r.URL.Path, dev, ts, body)), sig) {
-		return "", ErrAuth
-	}
-	return dev, nil
-}
-
-// Client talks to one relay Worker.
+// Client talks to one relay.
 type Client struct {
 	BaseURL  string
 	Identity *proto.Identity
@@ -121,46 +83,65 @@ func (c *Client) http() *http.Client {
 	return &http.Client{Timeout: 15 * time.Second}
 }
 
-type pushBody struct {
-	Token    string          `json:"token"`
-	Env      string          `json:"env"`
-	Envelope *proto.Envelope `json:"envelope,omitempty"`
-	Fetch    *msg.Fetch      `json:"fetch,omitempty"`
+// Push wakes phoneID with the envelope inline.
+func (c *Client) Push(ctx context.Context, phoneID string, grant msg.Grant, env *proto.Envelope) (string, error) {
+	return c.push(ctx, relayapi.Push{Phone: phoneID, Grant: grant, Envelope: env})
 }
 
-// Push asks the Worker to deliver env to a phone via APNs. It returns the APNs id.
-func (c *Client) Push(ctx context.Context, token, apnsEnv string, env *proto.Envelope) (string, error) {
-	return c.push(ctx, pushBody{Token: token, Env: apnsEnv, Envelope: env})
+// PushFetch wakes phoneID with §6.3 fetch metadata instead of the envelope.
+func (c *Client) PushFetch(ctx context.Context, phoneID string, grant msg.Grant, f msg.Fetch) (string, error) {
+	return c.push(ctx, relayapi.Push{Phone: phoneID, Grant: grant, Fetch: &f})
 }
 
-// PushFetch sends the §6.3 fetch metadata instead of the envelope.
-func (c *Client) PushFetch(ctx context.Context, token, apnsEnv string, f msg.Fetch) (string, error) {
-	return c.push(ctx, pushBody{Token: token, Env: apnsEnv, Fetch: &f})
-}
-
-func (c *Client) push(ctx context.Context, pb pushBody) (string, error) {
-	body, err := json.Marshal(pb)
+func (c *Client) push(ctx context.Context, p relayapi.Push) (string, error) {
+	body, err := json.Marshal(p)
 	if err != nil {
 		return "", err
 	}
-	code, raw, err := c.do(ctx, http.MethodPost, "/v1/push", body)
+	code, hdr, raw, err := c.do(ctx, http.MethodPost, "/v1/push", body, true)
 	if err != nil {
 		return "", err
 	}
-	switch {
-	case code == http.StatusOK:
-		var out struct {
-			APNsID string `json:"apns_id"`
-		}
-		_ = json.Unmarshal(raw, &out)
-		return out.APNsID, nil
-	case code == http.StatusGone:
-		return "", ErrTokenInvalid
-	case code == http.StatusRequestEntityTooLarge:
-		return "", ErrTooLarge
-	default:
-		return "", fmt.Errorf("%w: HTTP %d: %s", ErrRejected, code, strings.TrimSpace(string(raw)))
+	if code != http.StatusOK {
+		return "", statusError("push", code, hdr, raw)
 	}
+	var out relayapi.PushResult
+	_ = json.Unmarshal(raw, &out)
+	return out.APNsID, nil
+}
+
+// statusError maps a relay error status (§6.2) to an error.
+func statusError(op string, code int, hdr http.Header, raw []byte) error {
+	switch code {
+	case http.StatusUnauthorized:
+		return ErrUnauthorized
+	case http.StatusForbidden:
+		return ErrGrantRejected
+	case http.StatusNotFound:
+		return ErrNotRegistered
+	case http.StatusGone:
+		return ErrTokenInvalid
+	case http.StatusRequestEntityTooLarge:
+		return ErrTooLarge
+	case http.StatusTooManyRequests:
+		return &RateLimitError{RetryAfter: retryAfter(hdr.Get("Retry-After"))}
+	}
+	detail := strings.TrimSpace(string(raw))
+	var e relayapi.Error
+	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
+		detail = e.Error
+	}
+	return fmt.Errorf("%w: %s HTTP %d: %s", ErrRejected, op, code, detail)
+}
+
+func retryAfter(v string) time.Duration {
+	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(0, time.Until(t).Round(time.Second))
+	}
+	return 0
 }
 
 // Stash stores a sealed envelope in the relay for the phone to fetch
@@ -170,37 +151,65 @@ func (c *Client) Stash(ctx context.Context, env *proto.Envelope) error {
 	if err != nil {
 		return err
 	}
-	code, raw, err := c.do(ctx, http.MethodPut, "/v1/relay/"+c.Identity.ID()+"/stash/"+env.ID, body)
+	code, hdr, raw, err := c.do(ctx, http.MethodPut, "/v1/relay/"+c.Identity.ID()+"/stash/"+env.ID, body, true)
 	if err != nil {
 		return err
 	}
 	if code != http.StatusCreated && code != http.StatusOK && code != http.StatusNoContent {
+		if code == http.StatusTooManyRequests {
+			return statusError("stash", code, hdr, raw)
+		}
 		return fmt.Errorf("%w: stash HTTP %d: %s", ErrRejected, code, strings.TrimSpace(string(raw)))
 	}
 	return nil
 }
 
-// do sends a signed request and returns status and (truncated) body.
-func (c *Client) do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+// Info fetches GET /v1/info (unauthenticated).
+func (c *Client) Info(ctx context.Context) (relayapi.Info, error) {
+	code, _, raw, err := c.do(ctx, http.MethodGet, "/v1/info", nil, false)
+	if err != nil {
+		return relayapi.Info{}, err
+	}
+	if code != http.StatusOK {
+		return relayapi.Info{}, fmt.Errorf("%w: info HTTP %d", ErrRejected, code)
+	}
+	var info relayapi.Info
+	if err := json.Unmarshal(raw, &info); err != nil || info.V == 0 {
+		return relayapi.Info{}, fmt.Errorf("%w: malformed /v1/info", ErrRejected)
+	}
+	return info, nil
+}
+
+// do sends a request (signed when sign is set) and returns status, headers
+// and the (truncated) body.
+func (c *Client) do(ctx context.Context, method, path string, body []byte, sign bool) (int, http.Header, []byte, error) {
 	u, err := c.endpoint(path)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if err := SignRequest(req, c.Identity, body, c.now()); err != nil {
-		return 0, nil, err
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if sign {
+		if err := relayapi.Sign(req, c.Identity, body, c.now()); err != nil {
+			return 0, nil, nil, err
+		}
 	}
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("relay: %w", err)
+		return 0, nil, nil, fmt.Errorf("relay: %w", err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	return resp.StatusCode, raw, nil
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	return resp.StatusCode, resp.Header, raw, nil
 }
 
 func (c *Client) endpoint(path string) (string, error) {
@@ -276,7 +285,7 @@ func (c *Client) session(ctx context.Context, handle func(ctx context.Context, f
 	pu, _ := url.Parse(u)
 	// Sign with the HTTP method and path of the upgrade request.
 	sigReq := &http.Request{Method: http.MethodGet, URL: &url.URL{Path: pu.Path}, Header: http.Header{}}
-	if err := SignRequest(sigReq, c.Identity, nil, c.now()); err != nil {
+	if err := relayapi.Sign(sigReq, c.Identity, nil, c.now()); err != nil {
 		return err
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)

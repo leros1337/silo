@@ -15,17 +15,18 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/leros1337/silo/agent/internal/broker"
-	"github.com/leros1337/silo/agent/internal/msg"
 	"github.com/leros1337/silo/agent/internal/pairing"
-	"github.com/leros1337/silo/agent/internal/proto"
 	"github.com/leros1337/silo/agent/internal/ratelimit"
 	"github.com/leros1337/silo/agent/internal/replay"
-	"github.com/leros1337/silo/agent/internal/sshwire"
 	"github.com/leros1337/silo/agent/internal/store"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 // MaxBody is the largest accepted envelope.
@@ -39,7 +40,20 @@ type Deliverer interface {
 // Pairer is the pairing session consumer.
 type Pairer interface {
 	Status(now time.Time) error
-	Consume(secret []byte, phoneID string, now time.Time, commit func() error) error
+	// Propose records a verified pair_confirm (the session then awaits the
+	// human decision) and returns the outcome wait.
+	Propose(secret []byte, rec store.Phone, now time.Time) (*pairing.Wait, error)
+}
+
+// Defaults for held pair_confirm requests (§5 step 6).
+const (
+	DefaultPairHold     = pairing.HoldTimeout
+	DefaultMaxHeldPairs = 4
+)
+
+// procOut carries extra results of processing one envelope.
+type procOut struct {
+	pairWait *pairing.Wait // set for an accepted pair_confirm
 }
 
 // Handler processes inbound envelopes.
@@ -58,6 +72,16 @@ type Handler struct {
 	Limiter *ratelimit.Limiter
 	// MaxInFlight caps concurrent HTTP requests (0 = no cap).
 	MaxInFlight int
+	// OnPhoneRevoked runs after a phone unpaired this desktop (pair_revoke)
+	// and was removed from the store; the daemon fails its pending requests.
+	OnPhoneRevoked func(phone store.Phone)
+	// PairHold bounds how long a direct pair_confirm request is held open
+	// for the decision (default DefaultPairHold).
+	PairHold time.Duration
+	// MaxHeldPairs caps held pair_confirm requests (default 4). Held
+	// requests do not count against MaxInFlight.
+	MaxHeldPairs int
+	heldPairs    atomic.Int64
 	// Outbox serves sealed sign_requests that are still pending at
 	// GET /v1/outbox/{id} (fetch path, PROTOCOL.md §6.3). nil = always 404.
 	Outbox func(id string) (*proto.Envelope, bool)
@@ -144,7 +168,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		tooBusy(w, time.Second)
 		return
 	}
-	defer h.inFlight.Add(-1)
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { h.inFlight.Add(-1) }) }
+	defer release()
 
 	if id, ok := strings.CutPrefix(r.URL.Path, "/v1/outbox/"); ok {
 		h.serveOutbox(w, r, id)
@@ -176,12 +202,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "read error"})
 			return
 		}
-		code, err := h.Process(r.Context(), raw)
+		var out procOut
+		code, err := h.processRaw(raw, &out)
 		if h.Limiter != nil && countsAsFailure(code) {
 			h.Limiter.Fail(ip)
 		}
 		if err != nil {
 			writeJSON(w, code, map[string]any{"error": err.Error()})
+			return
+		}
+		if out.pairWait != nil {
+			release() // a held pairing must not block other inbox traffic
+			h.holdPair(w, r, out.pairWait)
 			return
 		}
 		writeJSON(w, code, map[string]any{"ok": true})
@@ -216,7 +248,56 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 // Process handles one raw envelope and returns the §6.1 status code
 // (200 paired, 202 accepted) or an error carrying the rejection status.
+// Over the relay WebSocket a pair_confirm only moves the pairing state
+// (202); the phone learns the outcome from pair_ack.
 func (h *Handler) Process(ctx context.Context, raw []byte) (int, error) {
+	return h.processRaw(raw, &procOut{})
+}
+
+// holdPair keeps a direct pair_confirm open until the human decision (§5
+// step 6): 200 paired, 403 declined, 408 not confirmed in time.
+func (h *Handler) holdPair(w http.ResponseWriter, r *http.Request, wait *pairing.Wait) {
+	maxHeld := h.MaxHeldPairs
+	if maxHeld <= 0 {
+		maxHeld = DefaultMaxHeldPairs
+	}
+	if n := h.heldPairs.Add(1); n > int64(maxHeld) {
+		h.heldPairs.Add(-1)
+		// The pairing still proceeds; the phone learns the result from pair_ack.
+		writeJSON(w, http.StatusAccepted, map[string]any{"status": "awaiting confirmation"})
+		return
+	}
+	defer h.heldPairs.Add(-1)
+	hold := h.PairHold
+	if hold <= 0 {
+		hold = DefaultPairHold
+	}
+	// The server's WriteTimeout (10 s) would cut the response; extend it for
+	// this request only.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(hold + 5*time.Second))
+	timer := time.NewTimer(hold)
+	defer timer.Stop()
+	select {
+	case <-wait.Done():
+		switch wait.Outcome() {
+		case pairing.OutcomePaired:
+			writeJSON(w, http.StatusOK, map[string]any{"paired": true})
+		case pairing.OutcomeDeclined:
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "declined"})
+		default:
+			writeJSON(w, http.StatusRequestTimeout, map[string]any{"error": "not confirmed in time"})
+		}
+	case <-timer.C:
+		writeJSON(w, http.StatusRequestTimeout, map[string]any{"error": "not confirmed in time"})
+	case <-r.Context().Done():
+		// The phone went away; the pairing continues and pair_ack reports it.
+	}
+}
+
+// HeldPairs is the number of pair_confirm requests being held open.
+func (h *Handler) HeldPairs() int { return int(h.heldPairs.Load()) }
+
+func (h *Handler) processRaw(raw []byte, out *procOut) (int, error) {
 	if len(raw) > MaxBody {
 		return reject(http.StatusRequestEntityTooLarge, errors.New("envelope too large"))
 	}
@@ -224,7 +305,7 @@ func (h *Handler) Process(ctx context.Context, raw []byte) (int, error) {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return reject(http.StatusBadRequest, proto.ErrMalformed)
 	}
-	code, err := h.process(&env)
+	code, err := h.process(&env, out)
 	l := h.log().With("kind", env.Kind, "from", env.From, "id", env.ID, "status", code)
 	if err != nil {
 		l.Warn("inbox rejected envelope", "err", err)
@@ -234,14 +315,14 @@ func (h *Handler) Process(ctx context.Context, raw []byte) (int, error) {
 	return code, err
 }
 
-func (h *Handler) process(env *proto.Envelope) (int, error) {
+func (h *Handler) process(env *proto.Envelope, out *procOut) (int, error) {
 	if err := proto.Precheck(h.Identity, env); err != nil {
 		return reject(http.StatusBadRequest, err)
 	}
 	switch env.Kind {
 	case proto.KindPairConfirm:
-		return h.pairConfirm(env)
-	case proto.KindSignResponse, proto.KindPhoneUpdate:
+		return h.pairConfirm(env, out)
+	case proto.KindSignResponse, proto.KindPhoneUpdate, proto.KindPairRevoke:
 	default:
 		return reject(http.StatusBadRequest, errUnexpected)
 	}
@@ -272,12 +353,28 @@ func (h *Handler) process(env *proto.Envelope) (int, error) {
 			return reject(http.StatusInternalServerError, err)
 		}
 		return http.StatusAccepted, nil
+	case proto.KindPairRevoke:
+		// §4.5: the phone unpaired this desktop. Forget it (keys and grant
+		// go with the record) and fail its pending requests.
+		var rv msg.PairRevoke
+		if err := json.Unmarshal(pt, &rv); err != nil {
+			return reject(http.StatusBadRequest, errBadPayload)
+		}
+		if _, err := h.Store.Remove(env.From); err != nil {
+			return reject(http.StatusInternalServerError, err)
+		}
+		h.log().Info("the phone unpaired this desktop", "phone", phone.Name, "id", phone.ID,
+			"fingerprint", msg.Fingerprint(phone.Sig), "reason", rv.Reason)
+		if h.OnPhoneRevoked != nil {
+			h.OnPhoneRevoked(phone)
+		}
+		return http.StatusAccepted, nil
 	default: // phone_update
 		var u msg.PhoneUpdate
 		if err := json.Unmarshal(pt, &u); err != nil {
 			return reject(http.StatusBadRequest, errBadPayload)
 		}
-		next, code, err := phoneRecord(env.From, u.Phone, u.Keys)
+		next, code, err := h.phoneRecord(env.From, u.Phone, u.Keys, u.Grant)
 		if err != nil {
 			return code, err
 		}
@@ -314,7 +411,7 @@ func (h *Handler) open(env *proto.Envelope, peer *proto.Peer) ([]byte, int, erro
 // pairConfirm implements §5 step 3. The sender's key is inside the
 // ciphertext, so decryption necessarily precedes signature verification; we
 // only decrypt while a pairing session is active.
-func (h *Handler) pairConfirm(env *proto.Envelope) (int, error) {
+func (h *Handler) pairConfirm(env *proto.Envelope, out *procOut) (int, error) {
 	now := h.now()
 	if h.Pairing == nil {
 		return reject(http.StatusUnauthorized, errNoSession)
@@ -352,16 +449,17 @@ func (h *Handler) pairConfirm(env *proto.Envelope) (int, error) {
 	if !h.Replay.Check(env.From, string(env.Kind), env.ID) {
 		return reject(http.StatusConflict, errReplay)
 	}
-	rec, code, err := phoneRecord(env.From, pc.Phone, pc.Keys)
+	rec, code, err := h.phoneRecord(env.From, pc.Phone, pc.Keys, pc.Grant)
 	if err != nil {
 		return code, err
 	}
-	rec.PairedAt = now.UTC()
-	err = h.Pairing.Consume(pc.Secret, rec.ID, now, func() error { return h.Store.Put(rec) })
+	wait, err := h.Pairing.Propose(pc.Secret, rec, now)
 	switch {
 	case err == nil:
-		h.log().Info("paired phone", "phone", rec.Name, "id", rec.ID, "keys", len(rec.Keys))
-		return http.StatusOK, nil
+		h.log().Info("pairing awaits confirmation on the desktop", "phone", rec.Name, "id", rec.ID,
+			"fingerprint", msg.Fingerprint(rec.Sig), "keys", len(rec.Keys))
+		out.pairWait = wait
+		return http.StatusAccepted, nil
 	case errors.Is(err, pairing.ErrExpired):
 		return reject(http.StatusGone, err)
 	case errors.Is(err, pairing.ErrBadSecret), errors.Is(err, pairing.ErrNoSession), errors.Is(err, pairing.ErrUsed):
@@ -372,8 +470,8 @@ func (h *Handler) pairConfirm(env *proto.Envelope) (int, error) {
 }
 
 // phoneRecord validates a phone description from pair_confirm / phone_update
-// and converts it to a store record.
-func phoneRecord(from string, info msg.PhoneInfo, keys []msg.KeyInfo) (store.Phone, int, error) {
+// (including its optional push grant) and converts it to a store record.
+func (h *Handler) phoneRecord(from string, info msg.PhoneInfo, keys []msg.KeyInfo, grant *msg.Grant) (store.Phone, int, error) {
 	peer, err := proto.NewPeer(info.KEM, info.Sig)
 	if err != nil {
 		code, err := reject(http.StatusBadRequest, fmt.Errorf("%w: %v", errBadPayload, err))
@@ -383,22 +481,34 @@ func phoneRecord(from string, info msg.PhoneInfo, keys []msg.KeyInfo) (store.Pho
 		code, err := reject(http.StatusUnauthorized, errIDMismatch)
 		return store.Phone{}, code, err
 	}
-	if info.APNsEnv != "development" && info.APNsEnv != "production" {
-		code, err := reject(http.StatusBadRequest, fmt.Errorf("%w: apns_env %q", errBadPayload, info.APNsEnv))
-		return store.Phone{}, code, err
+	if grant != nil {
+		// §6.5: signed by this phone, for this desktop. A missing grant is
+		// fine (no push path); a bad one is a malformed message.
+		if err := msg.VerifyGrant(*grant, info.Sig); err != nil || grant.Phone != info.ID || grant.Desktop != h.Identity.ID() {
+			code, err := reject(http.StatusBadRequest, fmt.Errorf("%w: invalid push grant", errBadPayload))
+			return store.Phone{}, code, err
+		}
 	}
-	rec := store.Phone{ID: info.ID, Name: info.Name, KEM: info.KEM, Sig: info.Sig, APNs: info.APNs, APNsEnv: info.APNsEnv,
+	rec := store.Phone{ID: info.ID, Name: info.Name, KEM: info.KEM, Sig: info.Sig, Grant: grant,
 		Keys: make([]store.Key, 0, len(keys))}
 	for _, k := range keys {
 		if _, err := sshwire.ValidateKeyBlob(k.Blob); err != nil {
 			code, err := reject(http.StatusBadRequest, fmt.Errorf("%w: key %q: %v", errBadPayload, k.Name, err))
 			return store.Phone{}, code, err
 		}
-		if k.Policy != msg.PolicyBiometry && k.Policy != msg.PolicyPresence {
+		if !msg.ValidPolicy(k.Policy) {
 			code, err := reject(http.StatusBadRequest, fmt.Errorf("%w: key %q policy %q", errBadPayload, k.Name, k.Policy))
 			return store.Phone{}, code, err
 		}
-		rec.Keys = append(rec.Keys, store.Key{Name: k.Name, Blob: k.Blob, Policy: k.Policy})
+		if !msg.ValidStorage(k.Storage) {
+			code, err := reject(http.StatusBadRequest, fmt.Errorf("%w: key %q storage %q", errBadPayload, k.Name, k.Storage))
+			return store.Phone{}, code, err
+		}
+		storage := k.Storage
+		if storage == msg.StorageSecureEnclave {
+			storage = "" // the default is stored as absent
+		}
+		rec.Keys = append(rec.Keys, store.Key{Name: k.Name, Blob: k.Blob, Policy: k.Policy, Storage: storage})
 	}
 	return rec, 0, nil
 }

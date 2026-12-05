@@ -15,13 +15,14 @@ import (
 	"time"
 
 	"github.com/leros1337/silo/agent/internal/broker"
-	"github.com/leros1337/silo/agent/internal/msg"
 	"github.com/leros1337/silo/agent/internal/pairing"
-	"github.com/leros1337/silo/agent/internal/proto"
 	"github.com/leros1337/silo/agent/internal/ratelimit"
 	"github.com/leros1337/silo/agent/internal/replay"
 	"github.com/leros1337/silo/agent/internal/store"
 	"github.com/leros1337/silo/agent/internal/testphone"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 type fakeBroker struct {
@@ -77,8 +78,9 @@ func newFixture(t *testing.T) *fixture {
 		Store:    f.store,
 		Replay:   replay.New(replay.DefaultTTL, func() time.Time { return f.now }),
 		Broker:   f.broker,
-		Pairing:  &pairing.Verifier{Path: f.pairing},
+		Pairing:  f.coordinator(f.pairing, 5*time.Second),
 		Now:      func() time.Time { return f.now },
+		PairHold: 5 * time.Second,
 	}
 	f.srv = httptest.NewServer(f.h)
 	t.Cleanup(f.srv.Close)
@@ -106,15 +108,37 @@ func (f *fixture) postRaw(raw []byte) int {
 	return resp.StatusCode
 }
 
+func (f *fixture) coordinator(path string, hold time.Duration) *pairing.Coordinator {
+	return &pairing.Coordinator{Verifier: &pairing.Verifier{Path: path}, Store: f.store, DesktopID: f.desktop.ID(),
+		Hold: hold, Poll: 5 * time.Millisecond, Now: func() time.Time { return f.now }}
+}
+
+// decideWhenAsked plays the `silo-agent pair` CLI: once the session awaits
+// confirmation it answers yes or no.
+func (f *fixture) decideWhenAsked(confirm bool) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := pairing.WaitFor(ctx, f.pairing, 5*time.Millisecond, func(s pairing.Session) bool {
+			return s.State == pairing.StateAwaiting
+		}); err == nil {
+			_ = pairing.Decide(f.pairing, confirm)
+		}
+	}()
+}
+
 func (f *fixture) pair() {
 	f.t.Helper()
 	env, err := f.phone.PairConfirm(f.payload())
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if code := f.post(env); code != http.StatusOK {
+	f.decideWhenAsked(true)
+	code := f.post(env)
+	if code != http.StatusOK {
 		f.t.Fatalf("pair: %d", code)
 	}
+	f.phone.PairResult(f.desktop.ID(), code)
 }
 
 func (f *fixture) sealFromPhone(kind proto.Kind, id string, v any) *proto.Envelope {
@@ -149,11 +173,11 @@ func TestPairConfirmStoresPhone(t *testing.T) {
 	f.pair()
 	p, ok := f.store.Get(f.phone.ID())
 	if !ok || p.Name != "Lain's iPhone" || len(p.Keys) != 1 || !bytes.Equal(p.Keys[0].Blob, f.phone.KeyBlob()) ||
-		p.APNs != f.phone.APNs || p.PairedAt.Unix() != f.now.Unix() {
+		p.Grant == nil || p.Grant.Desktop != f.desktop.ID() || p.PairedAt.Unix() != f.now.Unix() {
 		t.Fatalf("stored %+v", p)
 	}
 	s, _ := pairing.ReadSession(f.pairing)
-	if !s.Used || s.PhoneID != f.phone.ID() {
+	if s.State != pairing.StateConfirmed || s.Candidate == nil || s.Candidate.ID != f.phone.ID() {
 		t.Fatalf("session %+v", s)
 	}
 	// Same secret again with a fresh envelope: single use.
@@ -222,10 +246,29 @@ func TestPairConfirmRejections(t *testing.T) {
 	}
 }
 
+func TestPairConfirmAcceptsAllKeyPolicies(t *testing.T) {
+	for _, policy := range []string{msg.PolicyUserPresence, msg.PolicyBiometry, msg.PolicyPresence} {
+		t.Run(policy, func(t *testing.T) {
+			f := newFixture(t)
+			keys := f.phone.KeyInfos()
+			keys[0].Policy = policy
+			env := f.sealFromPhone(proto.KindPairConfirm, proto.RandomID(),
+				msg.PairConfirm{Secret: f.secret, Phone: f.phone.Info(), Keys: keys})
+			f.decideWhenAsked(true)
+			if code := f.post(env); code != http.StatusOK {
+				t.Fatalf("policy %q: got %d, want 200", policy, code)
+			}
+			if p, ok := f.store.Get(f.phone.ID()); !ok || p.Keys[0].Policy != policy {
+				t.Fatalf("stored %+v", p)
+			}
+		})
+	}
+}
+
 func TestPairConfirmWithoutSessionIsNotDecrypted(t *testing.T) {
 	f := newFixture(t)
 	env, _ := f.phone.PairConfirm(f.payload())
-	f.h.Pairing = &pairing.Verifier{Path: filepath.Join(t.TempDir(), "absent.json")}
+	f.h.Pairing = f.coordinator(filepath.Join(t.TempDir(), "absent.json"), time.Second)
 	env.CT = []byte("garbage that would fail decryption with 400")
 	if code := f.post(env); code != http.StatusUnauthorized {
 		t.Fatalf("got %d", code)
@@ -330,7 +373,7 @@ func TestPhoneUpdate(t *testing.T) {
 	if _, err := f.phone.AddKey("second", msg.PolicyBiometry); err != nil {
 		t.Fatal(err)
 	}
-	f.phone.APNs = "newtoken"
+	f.phone.Now = func() time.Time { return f.now } // new grant, newer iat
 	env, err := f.phone.PhoneUpdate(f.desktop.ID())
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +382,7 @@ func TestPhoneUpdate(t *testing.T) {
 		t.Fatalf("update: %d", code)
 	}
 	p, _ := f.store.Get(f.phone.ID())
-	if len(p.Keys) != 2 || p.APNs != "newtoken" || !p.PairedAt.Equal(before.PairedAt) {
+	if len(p.Keys) != 2 || p.Grant == nil || p.Grant.IAT != f.now.Unix() || !p.PairedAt.Equal(before.PairedAt) {
 		t.Fatalf("after update %+v", p)
 	}
 	// An update claiming another phone id is rejected.
@@ -354,17 +397,24 @@ func TestPhoneUpdate(t *testing.T) {
 func TestProcessIsTransportIndependent(t *testing.T) {
 	f := newFixture(t)
 	env, _ := f.phone.PairConfirm(f.payload())
+	// Over the relay there is no request to hold: the state just moves.
 	code, err := f.h.Process(context.Background(), j(env))
-	if code != http.StatusOK || err != nil {
+	if code != http.StatusAccepted || err != nil {
 		t.Fatalf("Process: %d %v", code, err)
+	}
+	if s, _ := pairing.ReadSession(f.pairing); s.State != pairing.StateAwaiting || s.Candidate.ID != f.phone.ID() {
+		t.Fatalf("session %+v", s)
+	}
+	if _, ok := f.store.Get(f.phone.ID()); ok {
+		t.Fatal("phone stored before confirmation")
 	}
 }
 
 type brokenPairer struct{}
 
 func (brokenPairer) Status(time.Time) error { return errors.New("disk on fire") }
-func (brokenPairer) Consume([]byte, string, time.Time, func() error) error {
-	return errors.New("disk on fire")
+func (brokenPairer) Propose([]byte, store.Phone, time.Time) (*pairing.Wait, error) {
+	return nil, errors.New("disk on fire")
 }
 
 // Transient failures must be 5xx so the phone falls back to the relay.
@@ -525,5 +575,213 @@ func TestOutbox(t *testing.T) {
 	get("/v1/outbox/" + stored.ID).Body.Close()
 	if r := get("/v1/outbox/" + stored.ID); r.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("outbox not rate limited: %d", r.StatusCode)
+	}
+}
+
+func TestPairWithoutGrantIsAllowed(t *testing.T) {
+	f := newFixture(t)
+	f.phone.NoGrant = true
+	f.pair()
+	p, ok := f.store.Get(f.phone.ID())
+	if !ok || p.Grant != nil {
+		t.Fatalf("stored %+v", p)
+	}
+	// A later phone_update brings the grant.
+	f.phone.NoGrant = false
+	env, _ := f.phone.PhoneUpdate(f.desktop.ID())
+	if code := f.post(env); code != http.StatusAccepted {
+		t.Fatalf("update: %d", code)
+	}
+	if p, _ := f.store.Get(f.phone.ID()); p.Grant == nil {
+		t.Fatal("grant from phone_update not stored")
+	}
+}
+
+func TestBadGrantIs400(t *testing.T) {
+	other, _ := proto.GenerateIdentity()
+	cases := map[string]func(f *fixture) *msg.Grant{
+		"for another desktop": func(f *fixture) *msg.Grant {
+			g, _ := msg.SignGrant(f.phone.Identity, other.ID(), f.now)
+			return &g
+		},
+		"signed by another key": func(f *fixture) *msg.Grant {
+			g, _ := msg.SignGrant(other, f.desktop.ID(), f.now)
+			return &g
+		},
+		"tampered": func(f *fixture) *msg.Grant {
+			g, _ := msg.SignGrant(f.phone.Identity, f.desktop.ID(), f.now)
+			g.IAT++
+			return &g
+		},
+		"wrong version": func(f *fixture) *msg.Grant {
+			g, _ := msg.SignGrant(f.phone.Identity, f.desktop.ID(), f.now)
+			g.V = 2
+			return &g
+		},
+	}
+	for name, mk := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			env := f.sealFromPhone(proto.KindPairConfirm, proto.RandomID(),
+				msg.PairConfirm{Secret: f.secret, Phone: f.phone.Info(), Keys: f.phone.KeyInfos(), Grant: mk(f)})
+			if code := f.post(env); code != http.StatusBadRequest {
+				t.Fatalf("pair_confirm: %d", code)
+			}
+			if _, ok := f.store.Get(f.phone.ID()); ok {
+				t.Fatal("phone stored despite a bad grant")
+			}
+			// Same check on phone_update.
+			f.pair()
+			up := f.sealFromPhone(proto.KindPhoneUpdate, proto.RandomID(),
+				msg.PhoneUpdate{Phone: f.phone.Info(), Keys: f.phone.KeyInfos(), Grant: mk(f)})
+			if code := f.post(up); code != http.StatusBadRequest {
+				t.Fatalf("phone_update: %d", code)
+			}
+		})
+	}
+}
+
+func TestPairWithSoftwareKeysKeepsStorage(t *testing.T) {
+	f := newFixture(t)
+	for _, typ := range []string{sshwire.KeyEd25519, sshwire.KeyECDSA384, sshwire.KeyECDSA521} {
+		if _, err := f.phone.AddSoftwareKey("soft", msg.PolicyUserPresence, typ); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.pair()
+	p, _ := f.store.Get(f.phone.ID())
+	if len(p.Keys) != 4 || p.Keys[0].Storage != "" || p.Keys[1].Storage != msg.StorageSoftware || p.Keys[3].Storage != msg.StorageSoftware {
+		t.Fatalf("keys %+v", p.Keys)
+	}
+}
+
+func TestUnknownKeyStorageIs400(t *testing.T) {
+	f := newFixture(t)
+	keys := f.phone.KeyInfos()
+	keys[0].Storage = "tpm"
+	env := f.sealFromPhone(proto.KindPairConfirm, proto.RandomID(), msg.PairConfirm{Secret: f.secret, Phone: f.phone.Info(), Keys: keys})
+	if code := f.post(env); code != http.StatusBadRequest {
+		t.Fatalf("got %d", code)
+	}
+}
+
+func TestPairDeclinedIs403(t *testing.T) {
+	f := newFixture(t)
+	env, _ := f.phone.PairConfirm(f.payload())
+	f.decideWhenAsked(false)
+	if code := f.post(env); code != http.StatusForbidden {
+		t.Fatalf("got %d", code)
+	}
+	if _, ok := f.store.Get(f.phone.ID()); ok {
+		t.Fatal("declined phone stored")
+	}
+}
+
+func TestPairNotConfirmedIs408(t *testing.T) {
+	f := newFixture(t)
+	f.h.Pairing = f.coordinator(f.pairing, 100*time.Millisecond) // nobody answers
+	env, _ := f.phone.PairConfirm(f.payload())
+	start := time.Now()
+	if code := f.post(env); code != http.StatusRequestTimeout {
+		t.Fatalf("got %d", code)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatal("hold did not end with the coordinator timeout")
+	}
+	// The handler's own hold limit also answers 408.
+	f2 := newFixture(t)
+	f2.h.PairHold = 100 * time.Millisecond
+	env2, _ := f2.phone.PairConfirm(f2.payload())
+	if code := f2.post(env2); code != http.StatusRequestTimeout {
+		t.Fatalf("handler hold: %d", code)
+	}
+}
+
+func TestHeldPairDoesNotBlockOtherTraffic(t *testing.T) {
+	f := newFixture(t)
+	f.h.MaxInFlight = 1
+	env, _ := f.phone.PairConfirm(f.payload())
+	done := make(chan int, 1)
+	go func() { done <- f.post(env) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for f.h.HeldPairs() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("pair_confirm never held")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	resp, err := http.Get(f.srv.URL + "/v1/health")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("health while a pairing is held: %v %v", err, resp)
+	}
+	resp.Body.Close()
+	_ = pairing.Decide(f.pairing, true)
+	if code := <-done; code != http.StatusOK {
+		t.Fatalf("held pair: %d", code)
+	}
+}
+
+func TestPairHoldOutlivesServerWriteTimeout(t *testing.T) {
+	f := newFixture(t)
+	srv := httptest.NewUnstartedServer(f.h)
+	srv.Config.WriteTimeout = 200 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+	env, _ := f.phone.PairConfirm(f.payload())
+	go func() {
+		time.Sleep(600 * time.Millisecond) // well past the 200 ms write timeout
+		_ = pairing.Decide(f.pairing, true)
+	}()
+	resp, err := http.Post(srv.URL+"/v1/inbox", "application/json", bytes.NewReader(j(env)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || body["paired"] != true {
+		t.Fatalf("got %d %v", resp.StatusCode, body)
+	}
+}
+
+func TestPairRevokeFromPhone(t *testing.T) {
+	f := newFixture(t)
+	f.pair()
+	var revoked []string
+	f.h.OnPhoneRevoked = func(p store.Phone) { revoked = append(revoked, p.ID) }
+	rv := f.sealFromPhone(proto.KindPairRevoke, proto.RandomID(), msg.PairRevoke{Reason: msg.ReasonUnpaired})
+	if code := f.post(rv); code != http.StatusAccepted {
+		t.Fatalf("pair_revoke: %d", code)
+	}
+	if _, ok := f.store.Get(f.phone.ID()); ok {
+		t.Fatal("phone (and its keys and grant) must be removed")
+	}
+	if len(revoked) != 1 || revoked[0] != f.phone.ID() {
+		t.Fatalf("callback %v", revoked)
+	}
+	// From now on the phone is an unknown sender (§4.5).
+	id := proto.RandomID()
+	f.broker.pending[id] = f.phone.ID()
+	late := f.sealFromPhone(proto.KindSignResponse, id, msg.SignResponse{Status: msg.StatusDenied})
+	if code := f.post(late); code != http.StatusUnauthorized {
+		t.Fatalf("envelope from the removed phone: %d", code)
+	}
+	again := f.sealFromPhone(proto.KindPairRevoke, proto.RandomID(), msg.PairRevoke{})
+	if code := f.post(again); code != http.StatusUnauthorized {
+		t.Fatalf("second pair_revoke: %d", code)
+	}
+}
+
+func TestPairRevokeFromStrangerIs401(t *testing.T) {
+	f := newFixture(t)
+	f.pair()
+	stranger, _ := proto.GenerateIdentity()
+	pt, _ := json.Marshal(msg.PairRevoke{})
+	env, _ := proto.Seal(stranger, f.desktop.Peer(), proto.KindPairRevoke, proto.RandomID(), f.now, pt)
+	if code := f.post(env); code != http.StatusUnauthorized {
+		t.Fatalf("got %d", code)
+	}
+	if _, ok := f.store.Get(f.phone.ID()); !ok {
+		t.Fatal("a stranger must not unpair the phone")
 	}
 }

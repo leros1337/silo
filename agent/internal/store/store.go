@@ -17,7 +17,8 @@ import (
 	"time"
 
 	"github.com/leros1337/silo/agent/internal/fsutil"
-	"github.com/leros1337/silo/agent/internal/proto"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
 )
 
 // Key is one SSH public key held by a phone.
@@ -25,18 +26,24 @@ type Key struct {
 	Name   string    `json:"name"`
 	Blob   proto.B64 `json:"blob"`
 	Policy string    `json:"policy"`
+	// Storage is "" (Secure Enclave) or msg.StorageSoftware.
+	Storage string `json:"storage,omitempty"`
 }
+
+// Software reports whether this is a software (extractable) key (§8.2).
+func (k Key) Software() bool { return msg.IsSoftware(k.Storage) }
 
 // Phone is a paired phone.
 type Phone struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	KEM      proto.B64 `json:"kem"`
-	Sig      proto.B64 `json:"sig"`
-	APNs     string    `json:"apns"`
-	APNsEnv  string    `json:"apns_env"`
-	Keys     []Key     `json:"keys"`
-	PairedAt time.Time `json:"paired_at"`
+	ID   string    `json:"id"`
+	Name string    `json:"name"`
+	KEM  proto.B64 `json:"kem"`
+	Sig  proto.B64 `json:"sig"`
+	// Grant is the phone's push grant for this desktop (§6.5); nil when the
+	// phone could not register with a relay.
+	Grant    *msg.Grant `json:"grant,omitempty"`
+	Keys     []Key      `json:"keys"`
+	PairedAt time.Time  `json:"paired_at"`
 }
 
 // Peer returns the phone's public transport keys.
@@ -44,7 +51,33 @@ func (p Phone) Peer() (*proto.Peer, error) { return proto.NewPeer(p.KEM, p.Sig) 
 
 func (p Phone) clone() Phone {
 	p.Keys = slices.Clone(p.Keys)
+	if p.Grant != nil {
+		g := *p.Grant
+		g.Sig = slices.Clone(g.Sig)
+		p.Grant = &g
+	}
 	return p
+}
+
+// legacyFields are phone-record fields from before relay grants (the APNs
+// token); records carrying them are rewritten without them on load.
+var legacyFields = []string{"apns", "apns_env"}
+
+func hasLegacyFields(raw []byte) bool {
+	var f struct {
+		Phones []map[string]json.RawMessage `json:"phones"`
+	}
+	if json.Unmarshal(raw, &f) != nil {
+		return false
+	}
+	for _, p := range f.Phones {
+		for _, k := range legacyFields {
+			if _, ok := p[k]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type file struct {
@@ -96,6 +129,10 @@ func (s *Store) loadLocked() error {
 		return fmt.Errorf("%s: %w", s.path, err)
 	}
 	s.phones, s.stat = f.Phones, st
+	if hasLegacyFields(raw) {
+		// Unknown fields were dropped by Unmarshal; persist that.
+		return s.saveLocked(f.Phones)
+	}
 	return nil
 }
 

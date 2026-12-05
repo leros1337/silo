@@ -4,6 +4,9 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -22,11 +25,11 @@ import (
 	"github.com/leros1337/silo/agent/internal/daemon"
 	"github.com/leros1337/silo/agent/internal/fakerelay"
 	"github.com/leros1337/silo/agent/internal/listener"
-	"github.com/leros1337/silo/agent/internal/msg"
 	"github.com/leros1337/silo/agent/internal/pairing"
-	"github.com/leros1337/silo/agent/internal/proto"
 	"github.com/leros1337/silo/agent/internal/store"
 	"github.com/leros1337/silo/agent/internal/testphone"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
 )
 
 type env struct {
@@ -41,6 +44,25 @@ type env struct {
 
 	mu      sync.Mutex
 	answers int
+	acks    []string   // pair_ack statuses received by the phone
+	logBuf  syncBuffer // daemon log (text), for asserting user-facing messages
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 // pushFunc is how the daemon wakes the phone in a given test.
@@ -49,6 +71,10 @@ type pushFunc func(e *env, p store.Phone, envl *proto.Envelope) error
 // directPush simulates APNs + the app: the phone opens the request and posts
 // its answer to the reply endpoints from the plaintext (the real inbox).
 func directPush(e *env, _ store.Phone, envl *proto.Envelope) error {
+	if envl.Kind == proto.KindPairAck {
+		e.recordAck(envl)
+		return nil
+	}
 	go func() {
 		resp, req, err := e.phone.HandleSignRequest(envl)
 		if err != nil {
@@ -80,6 +106,17 @@ func shortTempDir(t *testing.T) string {
 
 func start(t *testing.T, timeout time.Duration, push pushFunc, relayURL string, mods ...func(*config.Config)) *env {
 	t.Helper()
+	return startFull(t, timeout, push, relayURL, nil, mods...)
+}
+
+// startWith starts a direct-push daemon with extra daemon options.
+func startWith(t *testing.T, extra daemon.Options) *env {
+	t.Helper()
+	return startFull(t, 10*time.Second, directPush, "", func(o *daemon.Options) { o.PairHold = extra.PairHold })
+}
+
+func startFull(t *testing.T, timeout time.Duration, push pushFunc, relayURL string, optMod func(*daemon.Options), mods ...func(*config.Config)) *env {
+	t.Helper()
 	e := &env{t: t, dir: shortTempDir(t), done: make(chan error, 1)}
 	e.sock = filepath.Join(e.dir, "agent.sock")
 	id, _, err := config.LoadOrCreateIdentity(config.Paths{Dir: e.dir}.Identity())
@@ -103,7 +140,11 @@ func start(t *testing.T, timeout time.Duration, push pushFunc, relayURL string, 
 		t.Fatal(err)
 	}
 	e.inbox = "http://" + inboxL.Addr().String()
-	opts := daemon.Options{Dir: e.dir, Config: cfg, Identity: id, AgentListener: agentL, InboxListeners: []net.Listener{inboxL}}
+	opts := daemon.Options{Dir: e.dir, Config: cfg, Identity: id, AgentListener: agentL, InboxListeners: []net.Listener{inboxL},
+		Log: slog.New(slog.NewTextHandler(&e.logBuf, nil))}
+	if optMod != nil {
+		optMod(&opts)
+	}
 	if push != nil {
 		opts.Pusher = pusherFunc(func(_ context.Context, p store.Phone, envl *proto.Envelope) error { return push(e, p, envl) })
 	}
@@ -142,9 +183,27 @@ func (e *env) pair() {
 // pairVia pairs, posting pair_confirm to endpoints (nil = the advertised ones).
 func (e *env) pairVia(endpoints []string) {
 	e.t.Helper()
+	res := e.pairAs(e.phone, endpoints, "y\n")
+	if res.code != http.StatusOK || !res.confirmed {
+		e.t.Fatalf("pair_confirm: %d confirmed=%v prompt=%q err=%v", res.code, res.confirmed, res.prompt, res.err)
+	}
+}
+
+// pairResult is what one pairing attempt produced.
+type pairResult struct {
+	code      int    // HTTP answer to the phone's pair_confirm
+	via       string // where the phone delivered it
+	prompt    string // what `silo-agent pair` printed
+	confirmed bool   // the CLI answer
+	err       error  // CLI error
+}
+
+// startPairing writes a fresh session (as `silo-agent pair` does) and
+// returns the scanned QR payload plus the secret.
+func (e *env) startPairing() (msg.PairPayload, []byte) {
+	e.t.Helper()
 	secret, s := pairing.NewSession(time.Now())
-	path := config.Paths{Dir: e.dir}.Pairing()
-	if err := pairing.WriteSession(path, s); err != nil {
+	if err := pairing.WriteSession(config.Paths{Dir: e.dir}.Pairing(), s); err != nil {
 		e.t.Fatal(err)
 	}
 	payload := pairing.Payload(e.d.Identity(), "test-desktop", "darwin", e.d.Endpoints(), e.d.RelayURL(), secret, s.Exp)
@@ -153,20 +212,84 @@ func (e *env) pairVia(endpoints []string) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	pc, err := e.phone.PairConfirm(scanned)
+	return scanned, secret
+}
+
+// pairAs runs one pairing: phone scans the QR and sends pair_confirm (to
+// endpoints, nil = the advertised ones, then the relay), while the CLI side
+// answers the prompt with answer ("" = nobody answers).
+func (e *env) pairAs(phone *testphone.Phone, endpoints []string, answer string) pairResult {
+	e.t.Helper()
+	scanned, secret := e.startPairing()
+	return e.pairScanned(phone, scanned, secret, endpoints, answer)
+}
+
+func (e *env) pairScanned(phone *testphone.Phone, scanned msg.PairPayload, secret []byte, endpoints []string, answer string) pairResult {
+	e.t.Helper()
+	var res pairResult
+	cliDone := make(chan struct{})
+	var prompt syncBuffer
+	if answer != "" {
+		go func() {
+			defer close(cliDone)
+			_, ok, err := pairing.AwaitAndConfirm(context.Background(), pairing.PromptOptions{
+				Path: config.Paths{Dir: e.dir}.Pairing(), Secret: secret, DesktopID: e.d.Identity().ID(),
+				In: strings.NewReader(answer), Out: &prompt, Timeout: 5 * time.Second, Poll: 10 * time.Millisecond})
+			res.confirmed, res.err = ok, err
+		}()
+	} else {
+		close(cliDone)
+	}
+	pc, err := phone.PairConfirm(scanned)
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	if endpoints == nil {
 		endpoints = scanned.Endpoints
 	}
-	if _, code, err := testphone.Deliver(context.Background(), endpoints, scanned.Relay, scanned.ID, true, pc); err != nil || code != http.StatusOK {
-		e.t.Fatalf("pair_confirm: %d %v", code, err)
+	via, code, err := testphone.Deliver(context.Background(), endpoints, scanned.Relay, scanned.ID, true, pc)
+	if err != nil {
+		e.t.Fatalf("deliver pair_confirm: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if id, err := pairing.Wait(ctx, path, 10*time.Millisecond, nil); err != nil || id != e.phone.ID() {
-		e.t.Fatalf("pairing wait: %q %v", id, err)
+	phone.PairResult(scanned.ID, code)
+	<-cliDone
+	res.code, res.via, res.prompt = code, via, prompt.String()
+	return res
+}
+
+// recordAck applies a pair_ack push to the phone and remembers its status.
+func (e *env) recordAck(envl *proto.Envelope) {
+	pt, openErr := proto.Open(e.phone.Identity, e.d.Identity().Peer(), envl, time.Now())
+	// Apply it to the phone first, then record it, so a test that saw the
+	// ack also sees its effect. After a 403 the phone has already forgotten
+	// the desktop; the declined pair_ack then finds nothing to do.
+	if err := e.phone.HandlePairAck(envl); err != nil && !errors.Is(err, testphone.ErrUnknownDesktop) {
+		e.t.Errorf("pair_ack: %v", err)
+	}
+	if openErr == nil {
+		var ack msg.PairAck
+		_ = json.Unmarshal(pt, &ack)
+		e.mu.Lock()
+		e.acks = append(e.acks, ack.Status)
+		e.mu.Unlock()
+	}
+}
+
+// waitAcks waits until n pair_acks arrived and returns their statuses.
+func (e *env) waitAcks(n int) []string {
+	e.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		e.mu.Lock()
+		got := append([]string(nil), e.acks...)
+		e.mu.Unlock()
+		if len(got) >= n {
+			return got
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatalf("pair_acks: %v (want %d)", got, n)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -271,6 +394,10 @@ func TestEndToEndViaRelay(t *testing.T) {
 	var e *env
 	fr := fakerelay.New(fakerelay.Options{})
 	fr.OnPush = func(token, apnsEnv string, envl *proto.Envelope) error {
+		if envl.Kind == proto.KindPairAck {
+			e.recordAck(envl)
+			return nil
+		}
 		go func() {
 			resp, req, err := e.phone.HandleSignRequest(envl)
 			if err != nil || resp == nil {
@@ -292,7 +419,9 @@ func TestEndToEndViaRelay(t *testing.T) {
 	defer srv.Close()
 
 	e = start(t, 10*time.Second, nil, srv.URL)
-	fr.AddDesktop(e.d.Identity().Peer())
+	if err := e.phone.Register(context.Background(), srv.URL); err != nil {
+		t.Fatal(err)
+	}
 	e.pair()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -310,7 +439,7 @@ func TestEndToEndViaRelay(t *testing.T) {
 	if err := e.pub().Verify(data, sig); err != nil {
 		t.Fatal(err)
 	}
-	if fr.Pushes() != 1 {
+	if fr.Pushes() != 2 { // pair_ack + the sign request
 		t.Fatalf("pushes %d", fr.Pushes())
 	}
 }
@@ -368,7 +497,11 @@ func TestSSHKeygenSignVerify(t *testing.T) {
 // from the phone is rejected with 404 like any unknown request.
 func TestClientDisconnectDropsRequest(t *testing.T) {
 	captured := make(chan *proto.Envelope, 1)
-	e := start(t, 30*time.Second, func(_ *env, _ store.Phone, envl *proto.Envelope) error {
+	e := start(t, 30*time.Second, func(e *env, _ store.Phone, envl *proto.Envelope) error {
+		if envl.Kind == proto.KindPairAck {
+			e.recordAck(envl)
+			return nil
+		}
 		captured <- envl
 		return nil
 	}, "")
@@ -409,6 +542,10 @@ func TestThrottledPhoneFallsBackToRelay(t *testing.T) {
 	via := make(chan string, 1)
 	fr := fakerelay.New(fakerelay.Options{})
 	fr.OnPush = func(_, _ string, envl *proto.Envelope) error {
+		if envl.Kind == proto.KindPairAck {
+			e.recordAck(envl)
+			return nil
+		}
 		go func() {
 			resp, req, err := e.phone.HandleSignRequest(envl)
 			if err != nil || resp == nil {
@@ -427,7 +564,9 @@ func TestThrottledPhoneFallsBackToRelay(t *testing.T) {
 	srv := httptest.NewServer(fr)
 	defer srv.Close()
 	e = start(t, 10*time.Second, nil, srv.URL)
-	fr.AddDesktop(e.d.Identity().Peer())
+	if err := e.phone.Register(context.Background(), srv.URL); err != nil {
+		t.Fatal(err)
+	}
 	e.pair()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/leros1337/silo/agent/internal/proto"
 	"github.com/leros1337/silo/agent/internal/secretstore"
+	"github.com/leros1337/silo/proto/go/proto"
 )
 
 func legacyFile(t *testing.T) (string, *proto.Identity) {

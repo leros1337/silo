@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/leros1337/silo/agent/internal/fsutil"
-	"github.com/leros1337/silo/agent/internal/proto"
+	"github.com/leros1337/silo/proto/go/proto"
 )
 
 const (
@@ -52,6 +52,9 @@ func (p Paths) Identity() string { return filepath.Join(p.Dir, "identity.json") 
 func (p Paths) Phones() string   { return filepath.Join(p.Dir, "phones.json") }
 func (p Paths) Pairing() string  { return filepath.Join(p.Dir, "pairing.json") }
 
+// Tombstones lists unpaired phones still to be told (pair_revoke, §4.5).
+func (p Paths) Tombstones() string { return filepath.Join(p.Dir, "tombstones.json") }
+
 // State is the running daemon's live state (endpoints), read by `status`.
 func (p Paths) State() string { return filepath.Join(p.Dir, "agent-state.json") }
 
@@ -74,6 +77,10 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 	*d = Duration(v)
 	return nil
 }
+
+// DefaultRelayURL is the hosted relay Worker that `silo-agent init` configures
+// for a new desktop unless --relay says otherwise.
+const DefaultRelayURL = "https://silo-relay.neechan.pro"
 
 // Config is config.json.
 type Config struct {

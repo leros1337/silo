@@ -4,15 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/leros1337/silo/agent/internal/msg"
-	"github.com/leros1337/silo/agent/internal/proto"
-	"github.com/leros1337/silo/agent/internal/sshwire"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/relayapi"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 var now = time.Unix(1764800000, 0)
@@ -103,9 +106,7 @@ func openResponse(t *testing.T, d *proto.Identity, p *Phone, env *proto.Envelope
 func TestSignApprove(t *testing.T) {
 	d, _ := proto.GenerateIdentity()
 	p := newPhone(t)
-	if _, err := p.PairConfirm(desktopPayload(t, d)); err != nil {
-		t.Fatal(err)
-	}
+	pairConfirmed(t, p, d)
 	req := signRequest(t, d, p, []byte("hello"), now.Unix()+60)
 	resp, sr, err := p.HandleSignRequest(req)
 	if err != nil {
@@ -126,7 +127,7 @@ func TestSignApprove(t *testing.T) {
 func TestSignDecisions(t *testing.T) {
 	d, _ := proto.GenerateIdentity()
 	p := newPhone(t)
-	_, _ = p.PairConfirm(desktopPayload(t, d))
+	pairConfirmed(t, p, d)
 
 	p.Decide = func(msg.SignRequest) Decision { return Deny }
 	resp, _, _ := p.HandleSignRequest(signRequest(t, d, p, []byte("x"), now.Unix()+60))
@@ -160,7 +161,7 @@ func TestSignRejectsExpiredAndUnknown(t *testing.T) {
 	if _, _, err := p.HandleSignRequest(signRequest(t, d, p, []byte("x"), now.Unix()+60)); err == nil {
 		t.Fatal("unpaired desktop must be rejected")
 	}
-	_, _ = p.PairConfirm(desktopPayload(t, d))
+	pairConfirmed(t, p, d)
 	if _, _, err := p.HandleSignRequest(signRequest(t, d, p, []byte("x"), now.Unix()-1)); !errors.Is(err, ErrRequestExpired) {
 		t.Fatalf("expired: %v", err)
 	}
@@ -169,7 +170,7 @@ func TestSignRejectsExpiredAndUnknown(t *testing.T) {
 func TestStateRoundTrip(t *testing.T) {
 	d, _ := proto.GenerateIdentity()
 	p := newPhone(t)
-	_, _ = p.PairConfirm(desktopPayload(t, d))
+	pairConfirmed(t, p, d)
 	raw, err := json.Marshal(p)
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +195,7 @@ func TestStateRoundTrip(t *testing.T) {
 func TestPhoneUpdate(t *testing.T) {
 	d, _ := proto.GenerateIdentity()
 	p := newPhone(t)
-	_, _ = p.PairConfirm(desktopPayload(t, d))
+	pairConfirmed(t, p, d)
 	env, err := p.PhoneUpdate(d.ID())
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +246,7 @@ func TestDeliverFallsBackToRelayOn5xxButNot4xx(t *testing.T) {
 func TestMLDSAKeySignsAndPersists(t *testing.T) {
 	d, _ := proto.GenerateIdentity()
 	p := newPhone(t)
-	_, _ = p.PairConfirm(desktopPayload(t, d))
+	pairConfirmed(t, p, d)
 	k, err := p.AddMLDSAKey("PQ", msg.PolicyBiometry)
 	if err != nil {
 		t.Fatal(err)
@@ -347,5 +348,317 @@ func TestFetchEnvelope(t *testing.T) {
 	wrong.From = "someone"
 	if _, _, err := FetchEnvelope(context.Background(), wrong, ""); err == nil {
 		t.Fatal("from mismatch accepted")
+	}
+}
+
+func TestPairConfirmCarriesGrant(t *testing.T) {
+	d, _ := proto.GenerateIdentity()
+	p := newPhone(t)
+	env, err := p.PairConfirm(desktopPayload(t, d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pt, _ := proto.Open(d, p.Identity.Peer(), env, now)
+	var pc msg.PairConfirm
+	_ = json.Unmarshal(pt, &pc)
+	if pc.Grant == nil || pc.Grant.Desktop != d.ID() || pc.Grant.Phone != p.ID() || pc.Grant.IAT != now.Unix() ||
+		msg.VerifyGrant(*pc.Grant, p.Identity.SigPublic()) != nil {
+		t.Fatalf("grant %+v", pc.Grant)
+	}
+	if strings.Contains(string(pt), "apns") {
+		t.Fatalf("desktop must not learn the push token: %s", pt)
+	}
+	// Without a relay registration the phone sends no grant.
+	p.NoGrant = true
+	env, _ = p.PairConfirm(desktopPayload(t, d))
+	pt, _ = proto.Open(d, p.Identity.Peer(), env, now)
+	if strings.Contains(string(pt), "grant") {
+		t.Fatalf("NoGrant still sent a grant: %s", pt)
+	}
+	// phone_update carries a fresh grant.
+	p.NoGrant = false
+	p.Now = func() time.Time { return now.Add(time.Hour) }
+	up, _ := p.PhoneUpdate(d.ID())
+	pt, _ = proto.Open(d, p.Identity.Peer(), up, now.Add(time.Hour))
+	var u msg.PhoneUpdate
+	_ = json.Unmarshal(pt, &u)
+	if u.Grant == nil || u.Grant.IAT != now.Add(time.Hour).Unix() {
+		t.Fatalf("update grant %+v", u.Grant)
+	}
+}
+
+func TestRegisterAndRevoke(t *testing.T) {
+	p := newPhone(t)
+	var reg relayapi.PhoneRegistration
+	var rev relayapi.Revoke
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		dev, _, err := relayapi.Verify(r, body, now)
+		if err != nil || dev != p.ID() {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/phones":
+			_ = json.Unmarshal(body, &reg)
+			_, _ = w.Write([]byte(`{"registered":true}`))
+		case "/v1/phones/revoke":
+			_ = json.Unmarshal(body, &rev)
+			_, _ = w.Write([]byte(`{"revoked":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if err := p.Register(context.Background(), srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	if reg.Token != p.APNs || reg.Env != "development" || reg.Topic != DefaultTopic || len(reg.Token) != 64 {
+		t.Fatalf("registration %+v", reg)
+	}
+	if err := p.Revoke(context.Background(), srv.URL, "desk"); err != nil {
+		t.Fatal(err)
+	}
+	if rev.Desktop != "desk" || rev.Before <= now.Unix() {
+		t.Fatalf("revoke %+v (must reject grants issued up to now)", rev)
+	}
+	fail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"topic"}`, http.StatusUnprocessableEntity)
+	}))
+	defer fail.Close()
+	if err := p.Register(context.Background(), fail.URL); err == nil {
+		t.Fatal("422 must be an error")
+	}
+}
+
+func TestForgetDesktop(t *testing.T) {
+	d, _ := proto.GenerateIdentity()
+	p := newPhone(t)
+	pairConfirmed(t, p, d)
+	p.ForgetDesktop(d.ID())
+	if p.Desktop(d.ID()) != nil {
+		t.Fatal("desktop still known")
+	}
+	if _, _, err := p.HandleSignRequest(signRequest(t, d, p, []byte("x"), now.Unix()+60)); err == nil {
+		t.Fatal("requests from a forgotten desktop must be rejected")
+	}
+}
+
+func TestSoftwareKeysSignAndPersist(t *testing.T) {
+	d, _ := proto.GenerateIdentity()
+	p := newPhone(t)
+	pairConfirmed(t, p, d)
+	for _, typ := range []string{sshwire.KeyEd25519, sshwire.KeyAlgorithm, sshwire.KeyECDSA384, sshwire.KeyECDSA521} {
+		k, err := p.AddSoftwareKey("soft "+typ, msg.PolicyUserPresence, typ)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := sshwire.ValidateKeyBlob(k.Blob()); err != nil || got != typ || k.Storage != msg.StorageSoftware {
+			t.Fatalf("%s: %q %v storage=%q", typ, got, err, k.Storage)
+		}
+		data := sshwire.UserAuthData(make([]byte, 32), "git", false, k.Blob(), nil)
+		pt, _ := json.Marshal(msg.SignRequest{Key: k.Blob(), Data: data, Expires: now.Unix() + 60, Reply: msg.Reply{Endpoints: []string{}}})
+		env, _ := proto.Seal(d, p.Identity.Peer(), proto.KindSignRequest, proto.RandomID(), now, pt)
+		resp, _, err := p.HandleSignRequest(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := openResponse(t, d, p, resp); sshwire.VerifySignatureBlob(k.Blob(), data, r.Signature) != nil {
+			t.Fatalf("%s: signature does not verify", typ)
+		}
+	}
+	if _, err := p.AddSoftwareKey("rsa", msg.PolicyPresence, "ssh-rsa"); err == nil {
+		t.Fatal("unsupported type accepted")
+	}
+	infos := p.KeyInfos()
+	if infos[0].Storage != "" || infos[1].Storage != msg.StorageSoftware {
+		t.Fatalf("storage in KeyInfos: %+v", infos)
+	}
+	raw, _ := json.Marshal(p)
+	var q Phone
+	if err := json.Unmarshal(raw, &q); err != nil {
+		t.Fatal(err)
+	}
+	for i, k := range q.Keys {
+		if string(k.Blob()) != string(p.Keys[i].Blob()) || k.Storage != p.Keys[i].Storage {
+			t.Fatalf("key %d lost in state round trip", i)
+		}
+	}
+}
+
+func pairConfirmed(t *testing.T, p *Phone, d *proto.Identity) {
+	t.Helper()
+	if _, err := p.PairConfirm(desktopPayload(t, d)); err != nil {
+		t.Fatal(err)
+	}
+	p.PairResult(d.ID(), http.StatusOK)
+}
+
+func TestPairingNeedsConfirmation(t *testing.T) {
+	d, _ := proto.GenerateIdentity()
+	p := newPhone(t)
+	pl := desktopPayload(t, d)
+	if _, err := p.PairConfirm(pl); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.SAS(d.ID()); got != msg.SAS(d.ID(), p.ID(), pl.Secret) || len(got) != 6 {
+		t.Fatalf("SAS %q", got)
+	}
+	if p.Desktop(d.ID()) == nil || p.Desktop(d.ID()).Confirmed {
+		t.Fatal("desktop must be stored unconfirmed")
+	}
+	// Unconfirmed desktops' sign requests are dropped (§4.1).
+	if _, _, err := p.HandleSignRequest(signRequest(t, d, p, []byte("x"), now.Unix()+60)); !errors.Is(err, ErrUnconfirmed) {
+		t.Fatalf("unconfirmed: %v", err)
+	}
+	p.PairResult(d.ID(), http.StatusRequestTimeout) // 408: still unconfirmed
+	if p.Desktop(d.ID()) == nil || p.Desktop(d.ID()).Confirmed {
+		t.Fatal("408 must leave the desktop unconfirmed")
+	}
+	p.PairResult(d.ID(), http.StatusOK)
+	if !p.Desktop(d.ID()).Confirmed {
+		t.Fatal("200 confirms")
+	}
+	if _, _, err := p.HandleSignRequest(signRequest(t, d, p, []byte("x"), now.Unix()+60)); err != nil {
+		t.Fatal(err)
+	}
+	// 403 removes.
+	d2, _ := proto.GenerateIdentity()
+	_, _ = p.PairConfirm(desktopPayload(t, d2))
+	p.PairResult(d2.ID(), http.StatusForbidden)
+	if p.Desktop(d2.ID()) != nil {
+		t.Fatal("403 must remove the desktop")
+	}
+}
+
+func TestPairAckHandling(t *testing.T) {
+	d, _ := proto.GenerateIdentity()
+	p := newPhone(t)
+	ack := func(status string) *proto.Envelope {
+		pt, _ := json.Marshal(msg.PairAck{Status: status})
+		env, _ := proto.Seal(d, p.Identity.Peer(), proto.KindPairAck, proto.RandomID(), now, pt)
+		return env
+	}
+	pairConfirmed(t, p, d)
+	if resp, err := p.HandleEnvelope(ack(msg.PairAckPaired)); err != nil || resp != nil {
+		t.Fatalf("pair_ack paired: %v %v", resp, err)
+	}
+	if !p.Desktop(d.ID()).Confirmed {
+		t.Fatal("pair_ack paired must confirm")
+	}
+	d2, _ := proto.GenerateIdentity()
+	_, _ = p.PairConfirm(desktopPayload(t, d2))
+	pt, _ := json.Marshal(msg.PairAck{Status: msg.PairAckDeclined})
+	env, _ := proto.Seal(d2, p.Identity.Peer(), proto.KindPairAck, proto.RandomID(), now, pt)
+	if _, err := p.HandleEnvelope(env); err != nil || p.Desktop(d2.ID()) != nil {
+		t.Fatalf("pair_ack declined must remove: %v", err)
+	}
+	// A pair_ack signed by someone else is rejected.
+	stranger, _ := proto.GenerateIdentity()
+	forged, _ := proto.Seal(stranger, p.Identity.Peer(), proto.KindPairAck, proto.RandomID(), now, pt)
+	if _, err := p.HandleEnvelope(forged); err == nil {
+		t.Fatal("forged pair_ack accepted")
+	}
+	// HandleEnvelope also answers sign requests.
+	resp, err := p.HandleEnvelope(signRequest(t, d, p, []byte("x"), now.Unix()+60))
+	if err != nil || resp == nil || resp.Kind != proto.KindSignResponse {
+		t.Fatalf("sign via HandleEnvelope: %v", err)
+	}
+}
+
+func TestUnpairSendsPairRevokeWithRetry(t *testing.T) {
+	d, _ := proto.GenerateIdentity()
+	p := newPhone(t)
+	var mu sync.Mutex
+	status := http.StatusServiceUnavailable
+	var got []*proto.Envelope
+	desk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env proto.Envelope
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		mu.Lock()
+		got = append(got, &env)
+		code := status
+		mu.Unlock()
+		w.WriteHeader(code)
+	}))
+	defer desk.Close()
+	pl := desktopPayload(t, d)
+	pl.Endpoints = []string{desk.URL}
+	_, _ = p.PairConfirm(pl)
+	p.ConfirmDesktop(d.ID())
+
+	delivered, err := p.Unpair(context.Background(), d.ID())
+	if err != nil || delivered {
+		t.Fatalf("offline desktop: %v %v", delivered, err)
+	}
+	if p.Desktop(d.ID()) != nil {
+		t.Fatal("the phone must forget the desktop immediately")
+	}
+	if ids := p.Tombstones(); len(ids) != 1 || ids[0] != d.ID() {
+		t.Fatalf("tombstones %v", ids)
+	}
+	mu.Lock()
+	status = http.StatusAccepted
+	mu.Unlock()
+	p.Now = func() time.Time { return now.Add(time.Minute) }
+	if n, pending := p.RetryTombstones(context.Background()); n != 1 || pending != 0 {
+		t.Fatalf("retry: %d %d", n, pending)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 2 || got[0].Kind != proto.KindPairRevoke || got[0].ID == got[1].ID || got[1].TS != now.Add(time.Minute).Unix() {
+		t.Fatalf("each attempt must be freshly sealed: %d envelopes", len(got))
+	}
+	pt, err := proto.Open(d, p.Identity.Peer(), got[1], now.Add(time.Minute))
+	var rv msg.PairRevoke
+	if err != nil || json.Unmarshal(pt, &rv) != nil || rv.Reason != msg.ReasonUnpaired {
+		t.Fatalf("payload %+v %v", rv, err)
+	}
+}
+
+func TestPhoneTombstoneAlreadyUnknownAndExpiry(t *testing.T) {
+	d, _ := proto.GenerateIdentity()
+	p := newPhone(t)
+	unknown := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized) // the desktop already forgot us
+	}))
+	defer unknown.Close()
+	pl := desktopPayload(t, d)
+	pl.Endpoints = []string{unknown.URL}
+	_, _ = p.PairConfirm(pl)
+	if delivered, err := p.Unpair(context.Background(), d.ID()); err != nil || !delivered || len(p.Tombstones()) != 0 {
+		t.Fatalf("401 means done: %v %v %v", delivered, err, p.Tombstones())
+	}
+	// Unreachable desktop: retried until 7 days pass.
+	d2, _ := proto.GenerateIdentity()
+	pl2 := desktopPayload(t, d2)
+	pl2.Endpoints = []string{"http://127.0.0.1:1"}
+	_, _ = p.PairConfirm(pl2)
+	_, _ = p.Unpair(context.Background(), d2.ID())
+	p.Now = func() time.Time { return now.Add(7*24*time.Hour + time.Minute) }
+	if n, pending := p.RetryTombstones(context.Background()); n != 0 || pending != 0 || len(p.Tombstones()) != 0 {
+		t.Fatalf("expired tombstone kept: %d %d %v", n, pending, p.Tombstones())
+	}
+}
+
+func TestIncomingPairRevokeRemovesDesktop(t *testing.T) {
+	d, _ := proto.GenerateIdentity()
+	p := newPhone(t)
+	pairConfirmed(t, p, d)
+	pt, _ := json.Marshal(msg.PairRevoke{Reason: msg.ReasonUnpaired})
+	stranger, _ := proto.GenerateIdentity()
+	forged, _ := proto.Seal(stranger, p.Identity.Peer(), proto.KindPairRevoke, proto.RandomID(), now, pt)
+	if _, err := p.HandleEnvelope(forged); err == nil || p.Desktop(d.ID()) == nil {
+		t.Fatal("a stranger must not unpair us")
+	}
+	env, _ := proto.Seal(d, p.Identity.Peer(), proto.KindPairRevoke, proto.RandomID(), now, pt)
+	if resp, err := p.HandleEnvelope(env); err != nil || resp != nil {
+		t.Fatalf("pair_revoke: %v %v", resp, err)
+	}
+	if p.Desktop(d.ID()) != nil {
+		t.Fatal("desktop not removed")
+	}
+	if _, _, err := p.HandleSignRequest(signRequest(t, d, p, []byte("x"), now.Unix()+60)); err == nil {
+		t.Fatal("requests from the unpaired desktop must be dropped")
 	}
 }

@@ -19,23 +19,28 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/leros1337/silo/agent/internal/msg"
-	"github.com/leros1337/silo/agent/internal/proto"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/relayapi"
 )
 
 var b64u = base64.RawURLEncoding
 
-// checkSigned re-implements the Worker's check straight from PROTOCOL.md §6.2.
+// checkSigned re-implements the relay's check straight from PROTOCOL.md §6.2.
 func checkSigned(t *testing.T, r *http.Request, body []byte, desktop *proto.Identity, now time.Time) error {
 	t.Helper()
 	dev := r.Header.Get("X-Silo-Device")
 	ts := r.Header.Get("X-Silo-Timestamp")
+	key, err := b64u.DecodeString(r.Header.Get("X-Silo-Key"))
+	if err != nil || len(key) != 65 || proto.DeviceID(key) != dev {
+		return errors.New("bad X-Silo-Key")
+	}
 	sig, err := b64u.DecodeString(r.Header.Get("X-Silo-Signature"))
 	if err != nil || len(sig) != 64 {
 		return errors.New("bad signature encoding")
 	}
 	if dev != desktop.ID() {
-		return errors.New("unknown device")
+		return errors.New("unexpected device")
 	}
 	n, err := strconv.ParseInt(ts, 10, 64)
 	if err != nil || n < now.Unix()-60 || n > now.Unix()+60 {
@@ -43,7 +48,7 @@ func checkSigned(t *testing.T, r *http.Request, body []byte, desktop *proto.Iden
 	}
 	h := sha256.Sum256(body)
 	input := "silo/v1/req\n" + r.Method + "\n" + r.URL.Path + "\n" + dev + "\n" + ts + "\n" + b64u.EncodeToString(h[:])
-	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), desktop.SigPublic())
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), key)
 	if err != nil {
 		return err
 	}
@@ -71,21 +76,36 @@ func testEnvelope(t *testing.T) *proto.Envelope {
 	return env
 }
 
+func testGrant(t *testing.T, desktop *proto.Identity) (*proto.Identity, msg.Grant) {
+	t.Helper()
+	phone, _ := proto.GenerateIdentity()
+	g, err := msg.SignGrant(phone, desktop.ID(), fixedNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return phone, g
+}
+
 func TestPushSignsRequestAndParsesResponse(t *testing.T) {
 	var desktop *proto.Identity
-	var got pushBody
+	var got relayapi.Push
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/push" {
-			http.Error(w, "route", 404)
+			http.Error(w, "route", http.StatusNotFound)
 			return
 		}
 		if err := checkSigned(t, r, body, desktop, fixedNow()); err != nil {
 			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return
 		}
+		// Server side uses the shared verifier too.
+		if dev, _, err := relayapi.Verify(r, body, fixedNow()); err != nil || dev != desktop.ID() {
+			http.Error(w, "relayapi.Verify", http.StatusUnauthorized)
+			return
+		}
 		if err := json.Unmarshal(body, &got); err != nil {
-			http.Error(w, err.Error(), 400)
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		_, _ = w.Write([]byte(`{"apns_id":"abc-123"}`))
@@ -93,59 +113,66 @@ func TestPushSignsRequestAndParsesResponse(t *testing.T) {
 	defer srv.Close()
 	c, id := newClient(t, srv.URL)
 	desktop = id
+	phone, grant := testGrant(t, id)
 	env := testEnvelope(t)
-	apnsID, err := c.Push(context.Background(), "deadbeef", "production", env)
+	apnsID, err := c.Push(context.Background(), phone.ID(), grant, env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if apnsID != "abc-123" || got.Token != "deadbeef" || got.Env != "production" || got.Envelope.ID != env.ID {
+	if apnsID != "abc-123" || got.Phone != phone.ID() || got.Envelope == nil || got.Envelope.ID != env.ID || got.Fetch != nil ||
+		msg.VerifyGrant(got.Grant, phone.SigPublic()) != nil {
 		t.Fatalf("apns=%q body=%+v", apnsID, got)
 	}
 }
 
 func TestPushErrorMapping(t *testing.T) {
-	for code, want := range map[int]error{410: ErrTokenInvalid, 413: ErrTooLarge, 401: ErrRejected, 500: ErrRejected} {
+	for code, want := range map[int]error{
+		403: ErrGrantRejected, 404: ErrNotRegistered, 410: ErrTokenInvalid, 413: ErrTooLarge,
+		429: ErrRateLimited, 401: ErrUnauthorized, 502: ErrRejected,
+	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "nope", code)
+			if code == 429 {
+				w.Header().Set("Retry-After", "42")
+			}
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte(`{"error":"nope"}`))
 		}))
-		c, _ := newClient(t, srv.URL)
-		_, err := c.Push(context.Background(), "t", "development", testEnvelope(t))
+		c, id := newClient(t, srv.URL)
+		phone, g := testGrant(t, id)
+		_, err := c.Push(context.Background(), phone.ID(), g, testEnvelope(t))
 		srv.Close()
 		if !errors.Is(err, want) {
 			t.Fatalf("%d: got %v, want %v", code, err, want)
 		}
+		if code == 429 {
+			var rl *RateLimitError
+			if !errors.As(err, &rl) || rl.RetryAfter != 42*time.Second {
+				t.Fatalf("429 retry-after: %v", err)
+			}
+		}
 	}
 }
 
-func TestSignAndVerifyRequestRoundTrip(t *testing.T) {
-	id, _ := proto.GenerateIdentity()
-	body := []byte(`{"x":1}`)
-	req, _ := http.NewRequest(http.MethodPost, "https://relay.example/v1/push?q=1", nil)
-	if err := SignRequest(req, id, body, fixedNow()); err != nil {
-		t.Fatal(err)
-	}
-	lookup := func(dev string) (*proto.Peer, bool) {
-		if dev == id.ID() {
-			return id.Peer(), true
+func TestInfo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/info" || r.Header.Get("X-Silo-Device") != "" {
+			http.Error(w, "route", http.StatusNotFound)
+			return
 		}
-		return nil, false
+		_, _ = w.Write([]byte(`{"v":1,"impl":"silo-relayd","version":"0.3.0","mode":"private","push":"upstream",` +
+			`"upstream":"https://silo-relay.neechan.pro","apns_topics":["com.leros1337.silo"],"stash_ttl":120}`))
+	}))
+	defer srv.Close()
+	c, _ := newClient(t, srv.URL)
+	info, err := c.Info(context.Background())
+	if err != nil || info.Mode != relayapi.ModePrivate || info.Push != relayapi.PushUpstream || info.APNsTopics[0] != "com.leros1337.silo" {
+		t.Fatalf("%+v %v", info, err)
 	}
-	if dev, err := VerifyRequest(req, body, lookup, fixedNow()); err != nil || dev != id.ID() {
-		t.Fatalf("verify: %q %v", dev, err)
-	}
-	if err := checkSigned(t, req, body, id, fixedNow()); err != nil {
-		t.Fatalf("independent check: %v", err)
-	}
-	if _, err := VerifyRequest(req, []byte("other"), lookup, fixedNow()); err == nil {
-		t.Fatal("body change must fail")
-	}
-	if _, err := VerifyRequest(req, body, lookup, fixedNow().Add(61*time.Second)); err == nil {
-		t.Fatal("stale timestamp must fail")
-	}
-	empty, _ := http.NewRequest(http.MethodGet, "https://relay.example/v1/relay/x/ws", nil)
-	_ = SignRequest(empty, id, nil, fixedNow())
-	if err := checkSigned(t, empty, nil, id, fixedNow()); err != nil {
-		t.Fatalf("empty body: %v", err)
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "x", 500) }))
+	defer bad.Close()
+	c2, _ := newClient(t, bad.URL)
+	if _, err := c2.Info(context.Background()); err == nil {
+		t.Fatal("expected error")
 	}
 }
 
@@ -276,9 +303,13 @@ func TestPushFetchAndStash(t *testing.T) {
 	desktop = id
 
 	f := msg.Fetch{V: 1, From: id.ID(), To: "phone", ID: "req-1", Endpoints: []string{"http://100.1.2.3:7465"}, Relay: true}
-	apnsID, err := c.PushFetch(context.Background(), "tok", "production", f)
+	phone, grant := testGrant(t, id)
+	apnsID, err := c.PushFetch(context.Background(), phone.ID(), grant, f)
 	if err != nil || apnsID != "f-1" {
 		t.Fatalf("push fetch: %q %v", apnsID, err)
+	}
+	if string(gotPush["phone"]) != `"`+phone.ID()+`"` || gotPush["grant"] == nil {
+		t.Fatalf("push body %v", gotPush)
 	}
 	if _, ok := gotPush["envelope"]; ok {
 		t.Fatal("fetch push must not carry an envelope")

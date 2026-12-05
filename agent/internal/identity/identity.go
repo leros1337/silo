@@ -15,8 +15,8 @@ import (
 	"path/filepath"
 
 	"github.com/leros1337/silo/agent/internal/fsutil"
-	"github.com/leros1337/silo/agent/internal/proto"
 	"github.com/leros1337/silo/agent/internal/secretstore"
+	"github.com/leros1337/silo/proto/go/proto"
 )
 
 // Status says how Load obtained the identity.

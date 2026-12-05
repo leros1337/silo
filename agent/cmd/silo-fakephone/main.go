@@ -29,24 +29,30 @@ import (
 
 	"github.com/leros1337/silo/agent/internal/fakerelay"
 	"github.com/leros1337/silo/agent/internal/fsutil"
-	"github.com/leros1337/silo/agent/internal/msg"
-	"github.com/leros1337/silo/agent/internal/proto"
-	"github.com/leros1337/silo/agent/internal/sshwire"
 	"github.com/leros1337/silo/agent/internal/testphone"
+	"github.com/leros1337/silo/proto/go/msg"
+	"github.com/leros1337/silo/proto/go/proto"
+	"github.com/leros1337/silo/proto/go/relayapi"
+	"github.com/leros1337/silo/proto/go/sshwire"
 )
 
 const usage = `usage: silo-fakephone [--state FILE] [--name NAME] <command> [flags]
 
 commands:
   show                      print the phone id, its SSH public keys and paired desktops
-  pair <silo://pair?p=...>  pair with a desktop (pair_confirm to its endpoints, then relay)
-  relay [flags]             run a local fake relay Worker that answers pushes as the phone
+  pair <silo://pair?p=...>  pair with a desktop: register the push token at the relay
+                            named in the QR (if any), then send pair_confirm with a grant
+      --no-grant            pair without registering / granting push
+  unpair <desktop id|name>  revoke the desktop's push grant at its relay, send it pair_revoke, forget it
+  relay [flags]             run a local fake relay that answers pushes as the phone
       --listen ADDR         listen address (default 127.0.0.1:8787)
-      --desktops JSON       DESKTOPS secret, e.g. the entry printed by silo-agent init
       --mode MODE           auto | ask | deny | error | ignore (default ask)
+      --relay-mode MODE     public | private (default public)
+      --allow IDS           comma-separated desktop ids allowed in private mode
+      --push MODE           direct | upstream | none, as reported in /v1/info (default direct)
   respond [--mode MODE]     answer envelopes read from stdin, one JSON object per line
                             (bare envelope, /v1/push body, or APNs payload with "silo")
-  update [--add-key NAME [--type p256|mldsa]]
+  update [--add-key NAME [--type p256|mldsa|ed25519|p384|p521|soft-p256]]
                             send phone_update to every paired desktop
 
 --state defaults to $SILO_FAKEPHONE_STATE or <user config dir>/silo-fakephone/phone.json.
@@ -80,6 +86,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = c.respond(rest)
 	case "update":
 		err = c.update(rest)
+	case "unpair":
+		err = c.unpair(rest)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n\n%s", cmd, usage)
 		return 2
@@ -167,10 +175,16 @@ func (c *cli) show() error {
 }
 
 func (c *cli) pair(args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: silo-fakephone pair 'silo://pair?p=...'")
+	fl := flag.NewFlagSet("pair", flag.ContinueOnError)
+	fl.SetOutput(c.stderr)
+	noGrant := fl.Bool("no-grant", false, "do not register with the relay or grant push")
+	if err := fl.Parse(args); err != nil {
+		return err
 	}
-	pl, err := msg.ParsePairURL(strings.TrimSpace(args[0]))
+	if fl.NArg() != 1 {
+		return errors.New("usage: silo-fakephone pair [--no-grant] 'silo://pair?p=...'")
+	}
+	pl, err := msg.ParsePairURL(strings.TrimSpace(fl.Arg(0)))
 	if err != nil {
 		return err
 	}
@@ -178,24 +192,91 @@ func (c *cli) pair(args []string) error {
 	if err != nil {
 		return err
 	}
+	// §5 step 2: register the push token at the relay, then grant this desktop.
+	p.NoGrant = true
+	if pl.Relay != "" && !*noGrant {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		if err := p.Register(ctx, pl.Relay); err != nil {
+			fmt.Fprintf(c.stderr, "warning: could not register with relay %s (%v); pairing without a push grant\n", pl.Relay, err)
+		} else {
+			p.NoGrant = false
+			fmt.Fprintf(c.stderr, "registered push token with %s\n", pl.Relay)
+		}
+		cancel()
+	}
 	env, err := p.PairConfirm(pl)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	c.printf("desktop %q, fingerprint %s\n", pl.Name, msg.Fingerprint(pl.Sig))
+	c.printf("Confirm on your computer: %s\n", msg.FormatSAS(p.SAS(pl.ID)))
+	ctx, cancel := context.WithTimeout(context.Background(), 140*time.Second)
 	defer cancel()
 	via, code, err := testphone.Deliver(ctx, pl.Endpoints, pl.Relay, pl.ID, true, env)
 	if err != nil {
 		return fmt.Errorf("deliver pair_confirm: %w", err)
 	}
-	if code != http.StatusOK {
-		return fmt.Errorf("desktop rejected pair_confirm via %s: HTTP %d", via, code)
-	}
+	p.PairResult(pl.ID, code)
 	if err := savePhone(c.state, p); err != nil {
 		return err
 	}
-	c.printf("paired with %q (%s) via %s\n", pl.Name, pl.ID, via)
-	return nil
+	switch code {
+	case http.StatusOK:
+		c.printf("paired with %q (%s) via %s\n", pl.Name, pl.ID, via)
+		return nil
+	case http.StatusAccepted:
+		c.printf("pair_confirm delivered via %s; the result arrives as pair_ack (run `silo-fakephone relay` to receive it)\n", via)
+		return nil
+	case http.StatusForbidden:
+		return fmt.Errorf("the desktop declined the pairing")
+	case http.StatusRequestTimeout:
+		return fmt.Errorf("the desktop did not confirm in time")
+	}
+	return fmt.Errorf("desktop rejected pair_confirm via %s: HTTP %d", via, code)
+}
+
+func (c *cli) unpair(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: silo-fakephone unpair <desktop id or name>")
+	}
+	p, err := c.load()
+	if err != nil {
+		return err
+	}
+	for _, d := range p.Desktops() {
+		if d.ID != args[0] && d.Name != args[0] {
+			continue
+		}
+		if d.Relay != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			err := p.Revoke(ctx, d.Relay, d.ID)
+			cancel()
+			if err != nil {
+				fmt.Fprintf(c.stderr, "warning: revoking the grant at %s failed: %v\n", d.Relay, err)
+			} else {
+				fmt.Fprintf(c.stderr, "revoked push grant for %s at %s\n", d.ID, d.Relay)
+			}
+		}
+		// §4.5: tell the desktop too (endpoints, then relay); Unpair forgets
+		// it immediately either way.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		delivered, err := p.Unpair(ctx, d.ID)
+		cancel()
+		if err := savePhone(c.state, p); err != nil {
+			return err
+		}
+		switch {
+		case err != nil:
+			fmt.Fprintf(c.stderr, "warning: pair_revoke: %v\n", err)
+		case delivered:
+			c.printf("told the desktop (pair_revoke)\n")
+		default:
+			c.printf("the desktop could not be reached; it drops envelopes from this phone anyway once it learns\n")
+		}
+		c.printf("unpaired %q (%s)\n", d.Name, d.ID)
+		return nil
+	}
+	return fmt.Errorf("no paired desktop %q", args[0])
 }
 
 func (c *cli) update(args []string) error {
@@ -203,7 +284,7 @@ func (c *cli) update(args []string) error {
 	fl.SetOutput(c.stderr)
 	addKey := fl.String("add-key", "", "generate another SSH key with this name first")
 	policy := fl.String("policy", msg.PolicyPresence, "policy for --add-key")
-	keyType := fl.String("type", "p256", "key type for --add-key: p256 | mldsa (ssh-mldsa-87)")
+	keyType := fl.String("type", "p256", "key type for --add-key: p256 | mldsa (ssh-mldsa-87) | software: ed25519 | p384 | p521 | soft-p256")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
@@ -219,6 +300,11 @@ func (c *cli) update(args []string) error {
 		case "mldsa":
 			_, err = p.AddMLDSAKey(*addKey, *policy)
 			fmt.Fprintln(c.stderr, "note:", sshwire.MLDSA87Warning)
+		case "ed25519", "p384", "p521", "soft-p256":
+			typ := map[string]string{"ed25519": sshwire.KeyEd25519, "p384": sshwire.KeyECDSA384,
+				"p521": sshwire.KeyECDSA521, "soft-p256": sshwire.KeyAlgorithm}[*keyType]
+			_, err = p.AddSoftwareKey(*addKey, *policy, typ)
+			fmt.Fprintln(c.stderr, "note: software key, not hardware-protected (PROTOCOL.md §8.2)")
 		default:
 			err = fmt.Errorf("unknown --type %q", *keyType)
 		}
@@ -230,6 +316,17 @@ func (c *cli) update(args []string) error {
 		}
 	}
 	for _, d := range p.Desktops() {
+		// Refresh the relay registration so the new grant is usable.
+		p.NoGrant = true
+		if d.Relay != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			if err := p.Register(ctx, d.Relay); err == nil {
+				p.NoGrant = false
+			} else {
+				fmt.Fprintf(c.stderr, "%s: relay registration failed (%v); sending no grant\n", d.Name, err)
+			}
+			cancel()
+		}
 		env, err := p.PhoneUpdate(d.ID)
 		if err != nil {
 			return err
@@ -336,11 +433,37 @@ func (c *cli) handle(env *proto.Envelope, decide func(msg.SignRequest) testphone
 	fmt.Fprintf(c.stderr, "request %s: answered via %s -> HTTP %d\n", env.ID, via, code)
 }
 
+// handlePairAck applies a pair_ack or pair_revoke push.
+func (c *cli) handlePairAck(env *proto.Envelope) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.load()
+	if err != nil {
+		fmt.Fprintln(c.stderr, "load state:", err)
+		return
+	}
+	if _, err := p.HandleEnvelope(env); err != nil {
+		fmt.Fprintf(c.stderr, "%s from %s rejected: %v\n", env.Kind, env.From, err)
+		return
+	}
+	if err := savePhone(c.state, p); err != nil {
+		fmt.Fprintln(c.stderr, "save state:", err)
+		return
+	}
+	state := "ended (desktop forgotten)"
+	if p.IsConfirmed(env.From) {
+		state = "confirmed"
+	}
+	fmt.Fprintf(c.stderr, "%s from %s: pairing %s\n", env.Kind, env.From, state)
+}
+
 func (c *cli) relay(args []string) error {
 	fl := flag.NewFlagSet("relay", flag.ContinueOnError)
 	fl.SetOutput(c.stderr)
 	listen := fl.String("listen", "127.0.0.1:8787", "listen address")
-	desktops := fl.String("desktops", "", `DESKTOPS JSON, e.g. {"<id>":"<b64u sig pub>"}`)
+	relayMode := fl.String("relay-mode", relayapi.ModePublic, "public | private")
+	allow := fl.String("allow", "", "comma-separated desktop ids allowed in private mode")
+	pushMode := fl.String("push", relayapi.PushDirect, "direct | upstream | none (reported in /v1/info)")
 	mode := fl.String("mode", "ask", "auto | ask | deny | error | ignore")
 	if err := fl.Parse(args); err != nil {
 		return err
@@ -353,33 +476,18 @@ func (c *cli) relay(args []string) error {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(c.stderr, nil))
-	fr := fakerelay.New(fakerelay.Options{Log: log, Lookup: func(id string) (*proto.Peer, bool) {
-		p, _, err := loadPhone(c.state, c.name)
-		if err != nil {
-			return nil, false
-		}
-		if d := p.Desktop(id); d != nil {
-			return d.Peer, true
-		}
-		return nil, false
-	}})
-	if *desktops != "" {
-		var m map[string]proto.B64
-		if err := json.Unmarshal([]byte(*desktops), &m); err != nil {
-			return fmt.Errorf("--desktops: %w", err)
-		}
-		for id, sig := range m {
-			// The DESKTOPS secret carries only the signing key; the relay
-			// never needs the KEM key, so reuse sig as a placeholder point.
-			peer, err := proto.NewPeer(sig, sig)
-			if err != nil || peer.ID != id {
-				return fmt.Errorf("--desktops: bad entry for %s", id)
-			}
-			fr.AddDesktop(peer)
+	fr := fakerelay.New(fakerelay.Options{Log: log, Mode: *relayMode, Push: *pushMode})
+	for _, id := range strings.Split(*allow, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			fr.Allow(id)
 		}
 	}
 	fr.OnPush = func(token, apnsEnv string, env *proto.Envelope) error {
 		log.Info("push", "token", token, "env", apnsEnv, "kind", env.Kind, "id", env.ID)
+		if env.Kind == proto.KindPairAck || env.Kind == proto.KindPairRevoke {
+			go c.handlePairAck(env)
+			return nil
+		}
 		go c.handle(env, decide)
 		return nil
 	}
