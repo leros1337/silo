@@ -6,15 +6,15 @@ inside the iPhone Secure Enclave and never leave it. A desktop agent
 and forwards every signature request to the phone, where the user approves it.
 
 ```
-ssh / git ─► silo-agent ──(1) push via relay Worker──► APNs ─► iPhone
+ssh / git ─► silo-agent ──(1) push via relay ─────────► APNs ─► iPhone
                  ▲                                               │
                  └──(2) response: Tailscale direct (preferred) ──┘
                      or relay Worker WebSocket (fallback)
 ```
 
-The relay Worker is **untrusted**: every message between desktop and phone is
-end-to-end encrypted and signed. The Worker stores nothing persistent; large
-requests may sit in its memory, encrypted, for up to 120 s (§6.3).
+The relay is **untrusted**: every message between desktop and phone is
+end-to-end encrypted and signed. The relay stores only phone push
+registrations (§6.7); large requests may sit there, encrypted, for up to 120 s.
 
 This document is normative. Test vectors live in `proto/vectors/`. Every
 implementation (Go agent, Swift app, TypeScript Worker) must pass them.
@@ -29,7 +29,7 @@ implementation (Go agent, Swift app, TypeScript Worker) must pass them.
 | Sender authentication | ECDSA P-256 with SHA-256. Signature encoding: **raw `r‖s`, 64 bytes** (CryptoKit `rawRepresentation`, WebCrypto native). |
 | Public key encoding | P-256 uncompressed X9.63 point, 65 bytes (`0x04‖X‖Y`). |
 | Binary in JSON | base64url **without padding** (RFC 4648 §5), referred to as `b64u`. |
-| SSH keys | `ecdsa-sha2-nistp256` (default) and `ssh-mldsa-87` (optional, post-quantum, phone on iOS 26+). Secure Enclave supports nothing else. See §8. |
+| SSH keys | Secure Enclave: `ecdsa-sha2-nistp256` (default) and `ssh-mldsa-87` (optional, post-quantum, iOS 26+). Software (optional, extractable): `ssh-ed25519`, `ecdsa-sha2-nistp256`, `ecdsa-sha2-nistp384`, `ecdsa-sha2-nistp521`. See §8. |
 
 ## 2. Device identity
 
@@ -63,7 +63,7 @@ All messages travel in an envelope:
 }
 ```
 
-`kind` ∈ `sign_request`, `sign_response`, `pair_confirm`, `phone_update`.
+`kind` ∈ `sign_request`, `sign_response`, `pair_confirm`, `pair_ack`, `phone_update`, `pair_revoke`.
 
 ### 3.1 Header string (AAD)
 
@@ -102,9 +102,10 @@ requires `env.from == phone.id == deviceID(phone.sig)` and verifies `sig` with
 - Optional fields are **omitted**, never sent as empty strings or empty objects.
   Receivers treat an empty value the same as an absent one.
 - Envelope `id` for `pair_confirm` and `phone_update` is 16 random bytes (b64u).
-- Before APNs registration the phone sends `apns` absent; the desktop then
-  cannot push and fails sign requests for that phone with a clear error.
-- Unpairing is local on each side in v1 (no protocol message).
+- Desktops never learn the phone's APNs token. The phone registers it with
+  the relay itself and hands each paired desktop a signed push grant (§6.5).
+- Unpairing is mutual: the side that unpairs sends `pair_revoke` (§4.5) and,
+  on the phone, also revokes the grant at the relay (§6.5).
 
 ## 4. Message payloads (plaintext JSON)
 
@@ -130,6 +131,15 @@ requires `env.from == phone.id == deviceID(phone.sig)` and verifies `sig` with
 `data` (§7) and show that as the primary description. `ctx.process` and
 `ctx.session_bind` are optional.
 
+**Which desktop.** The phone identifies the sender by the envelope's
+authenticated `from`, and shows the name stored **at pairing** plus that
+desktop's fingerprint (§5) as the primary label. `ctx.desktop` is never used
+as the label; if it differs from the stored name it is shown only as a
+secondary "reports itself as …" line with a warning style. Desktops paired in
+the last 7 days carry a "new" badge on every request. The phone drops
+`sign_request`s from desktops whose pairing is not confirmed (§5) or that it
+has unpaired.
+
 The envelope `id` is the request id. The phone must ignore requests where
 `now > expires`.
 
@@ -153,42 +163,130 @@ returning it to the SSH client.
   "secret": "<b64u 32 bytes from the QR code>",
   "phone": {
     "id": "<device id>", "name": "Lain's iPhone",
-    "kem": "<b64u x963>", "sig": "<b64u x963>",
-    "apns": "<hex APNs device token>", "apns_env": "development"
+    "kem": "<b64u x963>", "sig": "<b64u x963>"
   },
-  "keys": [ { "name": "GitHub", "blob": "<b64u SSH public key blob>", "policy": "biometry" } ]
+  "keys": [ { "name": "GitHub", "blob": "<b64u SSH public key blob>", "policy": "user_presence" },
+            { "name": "Legacy", "blob": "<b64u>", "policy": "user_presence", "storage": "software" } ],
+  "grant": { "v": 1, "phone": "<phone id>", "desktop": "<desktop id>", "iat": 1764800000, "sig": "<b64u>" }
 }
 ```
 
+`grant` (§6.5) is absent if the phone could not register with the relay (no
+relay configured, relay unreachable, or a relay that cannot push to this app).
+The desktop then has no push path for that phone and fails sign requests with a
+clear error until a `phone_update` brings a grant.
+
 ### 4.4 `phone_update` (phone → desktop)
 
-Same shape as `pair_confirm` without `secret`. Sent when keys or the APNs token
-change. Replaces the stored phone record and key list.
+Same shape as `pair_confirm` without `secret`. Sent when keys change or a new
+grant is issued. Replaces the stored phone record, key list **and grant**: the
+phone always includes its current grant for that desktop, and an absent
+`grant` means the desktop no longer has a push path (consistent with §3.4).
 
-Key `policy`: `biometry` (Face ID / Touch ID every use, optionally reused for a
-user-set window while the app is alive) or `presence` (device unlocked + tap
-"Approve" in the notification; no app launch needed).
+Key `storage`: `secure_enclave` (default when absent) or `software` (§8.2).
+The desktop shows software keys as "software key, not hardware-protected".
+
+Key `policy` (how the phone authorises each use; the desktop only displays it):
+
+| Value | Meaning | Secure Enclave access control |
+|---|---|---|
+| `user_presence` (default) | Face ID / Touch ID, falling back to the device passcode. Survives biometric enrolment changes. | `.privateKeyUsage` + `.userPresence` |
+| `biometry` | Face ID / Touch ID only, **strict**: bound to the biometrics enrolled when the key was created. Adding or removing a fingerprint, adding an alternate appearance or resetting Face ID **permanently invalidates the key**. Protects against someone who knows the passcode enrolling their own biometrics. | `.privateKeyUsage` + `.biometryCurrentSet` |
+| `presence` | Device unlocked + tap "Approve" in the notification; no app launch, no biometric prompt. | `.privateKeyUsage`, `WhenUnlockedThisDeviceOnly` |
+
+For `user_presence` and `biometry` an evaluated authentication may be reused for
+a user-set window while the app is alive. Only `presence` keys can be approved
+from the notification without opening the app. The phone detects invalidated
+`biometry` keys (biometric domain state differs from the one recorded at key
+creation) and tells the user to create a new key and replace it on their
+servers, instead of showing a generic signing error. Receivers treat an unknown
+policy as an error (`400`).
+
+### 4.5 `pair_revoke` (either direction)
+
+```json
+{ "reason": "unpaired" }
+```
+
+Sent by whichever side unpairs, to the other side:
+
+- **Phone → desktop**: delivered like a `sign_response` (endpoints, then
+  relay). The desktop removes the phone and its keys (they disappear from the
+  agent's key list), fails that phone's pending sign requests, deletes its
+  grant, and answers `202`. The phone also revokes the desktop's grant at the
+  relay.
+- **Desktop → phone** (`silo-agent unpair`): pushed through the relay if the
+  desktop holds a grant. The phone removes the desktop and any stored requests
+  from it.
+
+The sender forgets the other side **immediately** and keeps only a tombstone
+(peer id, KEM and signing public keys, endpoints, relay) to deliver the
+`pair_revoke`, retrying on activation or reconnect until it is acknowledged
+(`202`, or `404`/`401` meaning "already unknown") or 7 days pass; each retry is
+re-sealed with a fresh timestamp. Independently of delivery, a side that has
+unpaired MUST drop every envelope from that peer (it no longer knows the
+peer's key, so verification fails as for any unknown sender).
 
 ## 5. Pairing
 
+Pairing has a **human confirmation on both screens** using a short
+authentication string (SAS), so a captured QR code or a phishing QR cannot
+silently pair a foreign device.
+
+**Fingerprint** of a device = uppercase hex of `SHA-256(sig_pub_x963)[0:8]`
+in four dash-separated groups, e.g. `6020-0D67-F930-6555`.
+
+**SAS** = first 4 bytes of
+`SHA-256("silo/v1/sas\n" + desktop_id + "\n" + phone_id + "\n" + b64u(secret))`
+as a big-endian uint32, `mod 1_000_000`, zero-padded to 6 digits, shown as
+`823 662`. Vectors: `proto/vectors/pairing.json`.
+
 1. `silo-agent pair` generates `secret` (32 random bytes, single use, 5 min
-   expiry) and shows a QR code containing
-   `silo://pair?p=<b64u(JSON)>`:
+   expiry), prints the desktop's name and **fingerprint**, and shows a QR code
+   containing `silo://pair?p=<b64u(JSON)>`:
 
    ```json
    { "v": 1, "id": "<desktop id>", "name": "mac-studio", "os": "darwin",
      "kem": "<b64u x963>", "sig": "<b64u x963>",
      "endpoints": ["http://100.101.102.103:7465", "http://mac-studio.tail1234.ts.net:7465"],
-     "relay": "https://silo-relay.example.workers.dev",
+     "relay": "https://silo-relay.neechan.pro",
      "secret": "<b64u 32 bytes>", "exp": 1764800300 }
    ```
 
-2. The phone checks `id == deviceID(sig)`, stores the desktop, and sends a
-   `pair_confirm` envelope to the first reachable endpoint (fallback: relay).
-3. The desktop accepts a `pair_confirm` only if:
-   `env.from == phone.id == deviceID(phone.sig)`, `sig` verifies with
-   `phone.sig`, `secret` matches in constant time, is unexpired and unused.
-4. The desktop then stores the phone and its keys. HTTP 200 = paired.
+2. The phone checks `id == deviceID(sig)` and shows the desktop's name and
+   fingerprint with the warning "Only pair computers you own. Check that this
+   fingerprint matches the one shown by `silo-agent pair`." When the user taps
+   Pair, the phone requires **biometric** authentication
+   (`.deviceOwnerAuthenticationWithBiometrics`; the device passcode alone is
+   not accepted, matching Apple's Stolen Device Protection). Only on devices
+   with no biometrics enrolled does it fall back to the passcode, with a
+   warning. It then registers with the relay (§6.5) if one is given, signs a
+   grant, sends `pair_confirm` (endpoints first, relay fallback) and shows
+   "Confirm on your computer: **823 662**". The desktop is stored as
+   **unconfirmed**.
+3. The desktop accepts a `pair_confirm` only if `env.from == phone.id ==
+   deviceID(phone.sig)`, `sig` verifies with `phone.sig`, and `secret` matches
+   in constant time, is unexpired and unused. It does **not** store the phone
+   yet: it marks the pairing session as awaiting confirmation.
+4. `silo-agent pair` prints: `Phone "Lain's iPhone" (fingerprint
+   9B18-5973-2A8B-DA0E) wants to pair. Code: 823 662. Does your phone show the
+   same code? [y/N]`. Anything but `y`/`yes` declines. The prompt times out
+   after 120 s (decline). `--yes` skips the prompt for scripted setups and
+   prints a warning.
+5. On **yes** the desktop stores the phone and its keys; on decline or timeout
+   it discards it. Either way the secret is spent.
+6. The phone learns the result:
+   - **Direct** (inbox HTTP): the `POST /v1/inbox` for `pair_confirm` is held
+     open until the decision (≤ 125 s): `200 {"paired":true}`, `403
+     {"error":"declined"}` or `408 {"error":"not confirmed in time"}`.
+   - **Always**, if the phone sent a grant: the desktop also pushes a
+     `pair_ack` envelope (desktop → phone) with `{"status":"paired"}` or
+     `{"status":"declined"}`. This is how a phone that paired through the
+     relay learns the outcome.
+
+   The phone marks the desktop confirmed on `200` / `paired`, removes it on
+   `403` / `declined`, and removes an unconfirmed desktop after 10 minutes
+   without an answer.
 
 ## 6. Transports
 
@@ -206,6 +304,13 @@ configured address), default port **7465**, plain HTTP (WireGuard + E2E).
   request that is still pending, else `404`. Used by the fetch path (§6.3).
   Subject to the same rate limits as the inbox.
 
+Envelopes arriving over the relay WebSocket are rate-limited **per sender**:
+after the cheap shape check and signature verification, envelopes from a
+paired phone use that phone's own bucket (default 20/s, burst 40); everything
+else (unknown `from`, bad signature, `pair_confirm`) shares one small bucket
+(default 5/s, burst 10). Junk aimed at a desktop id therefore can't crowd out
+the paired phones' replies.
+
 Rate limiting and overload use **`503` with `Retry-After`**, never `429`. A `4xx`
 is final for the phone (§6.2), so a throttled phone must still be able to fall
 back to the relay.
@@ -218,57 +323,104 @@ are live when it is sent (possibly none, in which case `reply.relay` must be tru
 > whose SSH client disconnected. In v1 the phone shows it until it expires; a
 > late `sign_response` gets `404`.
 
-### 6.2 Relay Worker
+### 6.2 Relay API
 
-Desktop-authenticated requests carry:
+The relay is a small HTTPS service with two interchangeable implementations
+that MUST behave identically (enforced by the conformance suite in
+`proto/go/relaytest`):
+
+- `relay/` – Cloudflare Worker + Durable Objects (runs the public instance,
+  `https://silo-relay.neechan.pro`).
+- `relayd/` – a self-hostable Go server (single binary / container).
+
+#### Device authentication
+
+Desktops and phones authenticate requests with their signing key:
 
 ```
-X-Silo-Device: <desktop id>
+X-Silo-Device: <device id>
+X-Silo-Key: <b64u sig_pub x963>
 X-Silo-Timestamp: <unix seconds>
 X-Silo-Signature: b64u(ECDSA raw r||s over
     "silo/v1/req\n" + METHOD + "\n" + PATH + "\n" + device + "\n" + ts + "\n" + b64u(SHA-256(body)))
 ```
 
-`PATH` is the URL path only (no query). Body hash of an empty body is
-`SHA-256("")`. The Worker accepts only device ids listed in its `DESKTOPS`
-secret (`{"<id>":"<b64u sig_pub x963>"}`) and `|now − ts| ≤ 60 s`.
+The relay checks `deviceID(X-Silo-Key) == X-Silo-Device` (ids are
+self-certifying, so no registry is needed), `|now − ts| ≤ 60 s`, and the
+signature. `PATH` is the URL path only. An empty body hashes as `SHA-256("")`.
+All failures return the same `401 {"error":"unauthorized"}`.
 
-- `POST /v1/push` (desktop-authenticated)
+In **private** mode (§6.4) desktop-authenticated endpoints additionally require
+the device id to be on the relay's allowlist; a desktop that is not listed gets
+the same `401`.
 
-  ```json
-  { "token": "<hex>", "env": "development|production", "envelope": { ... } }
-  ```
+Status codes not listed per endpoint below: `POST /v1/push` on a relay with
+`push: none` → `503`; `POST /v1/phones/revoke` or `DELETE /v1/phones` from an
+unregistered phone → `404`; `POST /v1/relay/{desktopId}` whose envelope has
+`to != desktopId` → `400`. Revocation compares strictly: a grant is revoked
+when `iat < before` (phones send `before = now + 1`).
 
-  Sends APNs (token auth, ES256 JWT from `APNS_KEY_P8`/`APNS_KEY_ID`/`APNS_TEAM_ID`,
-  topic `APNS_TOPIC`, `apns-push-type: alert`, `apns-priority: 10`,
-  `apns-expiration: now+60`, `apns-collapse-id: envelope.id`):
+#### Endpoints
 
-  ```json
-  { "aps": { "alert": { "title": "Silo", "body": "Signature request — tap to review" },
-             "mutable-content": 1, "interruption-level": "time-sensitive",
-             "sound": "default", "thread-id": "silo" },
-    "silo": { ...envelope... } }
-  ```
+| Method & path | Auth | Purpose |
+|---|---|---|
+| `GET /v1/health` | – | `200 {"ok":true}` |
+| `GET /v1/info` | – | Relay capabilities (below) |
+| `POST /v1/phones` | phone | Register / refresh the phone's APNs token (§6.5) |
+| `DELETE /v1/phones` | phone | Remove the phone's registration and all its state |
+| `POST /v1/phones/revoke` | phone | Revoke grants for one desktop (§6.5) |
+| `POST /v1/phones/claim` | phone | Start reclaiming a token held by another phone (§6.5) |
+| `POST /v1/phones/claim/confirm` | phone | Finish the claim with the pushed nonce |
+| `POST /v1/push` | desktop | Wake a phone (inline envelope or fetch notice) |
+| `GET /v1/relay/{desktopId}/ws` | desktop (= `desktopId`) | WebSocket that receives phone → desktop envelopes |
+| `POST /v1/relay/{desktopId}` | – | Phone → desktop envelope (E2E-authenticated) |
+| `PUT /v1/relay/{desktopId}/stash/{id}` | desktop (= `desktopId`) | Stash a large request (§6.3) |
+| `GET /v1/relay/{desktopId}/stash/{id}` | – | Fetch a stashed request |
 
-  Total payload ≤ 4096 bytes, else `413`. Returns `200 {"apns_id": "..."}`;
-  APNs `410`/`400 BadDeviceToken` → `410`.
+`GET /v1/info`:
 
-  Instead of `envelope` the body may carry `fetch` (§6.3); the Worker then
-  sends `"silo_fetch": { ...fetch... }` in place of `"silo"`, same `aps`.
+```json
+{ "v": 1, "impl": "silo-relayd", "version": "0.3.0",
+  "mode": "public",                         // public | private
+  "push": "upstream",                       // direct | upstream | none
+  "upstream": "https://silo-relay.neechan.pro",   // only when push = upstream
+  "apns_topics": ["com.leros1337.silo"],    // bundle ids this relay can wake
+  "stash_ttl": 120 }
+```
 
-- `PUT /v1/relay/{desktopId}/stash/{id}` (desktop-authenticated, `desktopId` =
-  authenticated device) – body: one envelope (≤ 64 KiB) with `envelope.id == id`
-  and `envelope.from == desktopId`. Held by the desktop's Durable Object for
-  **120 s**, at most 16 entries per desktop (oldest evicted). `201` stored.
-- `GET /v1/relay/{desktopId}/stash/{id}` (unauthenticated; the id is a 128-bit
-  random value and the envelope is E2E-encrypted) → `200` envelope or `404`.
-  Entries are not deleted on read (the extension and the app may both fetch).
+For `push: upstream`, `apns_topics` reports the upstream's topics. A phone
+whose bundle id is not in `apns_topics` warns the user that this relay can't
+send it notifications (requests then only arrive while the app is open).
 
-- `GET /v1/relay/{desktopId}/ws` (desktop-authenticated, WebSocket upgrade) –
-  the desktop keeps this open; one Durable Object per desktop id.
-- `POST /v1/relay/{desktopId}` (unauthenticated at the Worker; envelopes are
-  E2E-authenticated) – body: one envelope (≤ 64 KiB). Forwarded as a text frame
-  to the desktop WebSocket. `202` delivered · `503` desktop not connected.
+**`POST /v1/push`** (desktop):
+
+```json
+{ "phone": "<phone id>", "grant": { ...§6.5... }, "envelope": { ... } }
+{ "phone": "<phone id>", "grant": { ...§6.5... }, "fetch": { ...§6.3... } }
+```
+
+Exactly one of `envelope` / `fetch`. The relay validates the grant (§6.5),
+looks up the phone's token and sends APNs (token auth, ES256 JWT, topic = the
+registered app, `apns-push-type: alert`, `apns-priority: 10`,
+`apns-expiration: now+60`, `apns-collapse-id: <envelope or fetch id>`):
+
+```json
+{ "aps": { "alert": { "title": "Silo", "body": "Signature request — tap to review" },
+           "mutable-content": 1, "interruption-level": "time-sensitive",
+           "sound": "default", "thread-id": "silo" },
+  "silo": { ...envelope... } }          // or "silo_fetch": { ...fetch... }
+```
+
+`200 {"apns_id":"…"}` · `400` malformed · `403` grant invalid or revoked ·
+`404` phone not registered · `410` APNs says the token is gone (the relay then
+deletes the registration) · `413` payload > 4096 bytes · `502` other APNs error.
+`envelope.from` / `fetch.from` must equal the authenticated desktop (`403`).
+
+**WebSocket, relay POST and stash** behave as before: the WebSocket for
+`desktopId` is held by exactly one connection (a new one replaces the old with
+close code 1012); `POST /v1/relay/{desktopId}` takes one envelope ≤ 64 KiB with
+`to == desktopId` and returns `202` delivered / `503` not connected; stash
+entries live 120 s, at most 16 per desktop, oldest evicted, not deleted on read.
 
 The phone replies by trying `reply.endpoints` in order (2 s timeout each),
 then the relay if `reply.relay` is true. A connection error, timeout or `5xx`
@@ -287,7 +439,7 @@ envelope would exceed **3800 bytes** (or the Worker answers `413`), the desktop:
 3. sends `POST /v1/push` with `fetch` instead of `envelope`:
 
    ```json
-   { "token": "...", "env": "...",
+   { "phone": "<phone id>", "grant": { ... },
      "fetch": { "v": 1, "from": "<desktop id>", "to": "<phone id>", "id": "<request id>",
                 "endpoints": ["http://100.101.102.103:7465"], "relay": true } }
    ```
@@ -304,6 +456,119 @@ names, and hosts already stored for that desktop at pairing. The relay URL is
 never taken from the notice, only from pairing or a user override. A `2xx`
 whose body is not a valid envelope counts as a transient failure: try the next
 source.
+
+### 6.4 Relay modes and self-hosting
+
+**Access mode**
+
+- `public` (default): any desktop or phone may use the relay; abuse is bounded
+  by grants (§6.5) and rate limits (§6.6).
+- `private`: desktop-authenticated endpoints require the desktop id to be on an
+  allowlist (Worker: `DESKTOPS` secret, a JSON array of ids or the legacy
+  `{"<id>":"<key>"}` object; relayd: `allowed_desktops`). Phones may always
+  register, but grants are only honoured for allowlisted desktops.
+
+**Push mode**
+
+- `direct`: the relay holds an APNs auth key (`.p8`, key id, team id) and the
+  topic(s) it may push to. Use this for the public instance, or for a
+  self-hosted relay paired with **your own build** of the app (own bundle id).
+- `upstream`: for self-hosters who use the **official** app. The relay keeps
+  WebSockets, stash and rate limits local, and forwards `POST /v1/push`,
+  `POST|DELETE /v1/phones` and `POST /v1/phones/{revoke,claim,claim/confirm}` **verbatim** (method,
+  path, all `X-Silo-*` headers, body) to `upstream + path`, returning the
+  upstream's status and body. The upstream verifies the device signatures and
+  grants itself, so the forwarding relay needs no secrets. Desktops on an
+  upstream-mode relay SHOULD send only `fetch` pushes, so the upstream never
+  sees even ciphertext.
+- `none`: no notifications. Requests arrive only while the app is open.
+
+The upstream applies its limits per device id; per-IP limits on authenticated
+endpoints must be generous enough for one relay forwarding many devices.
+
+**Configuring clients**
+
+- Desktop: `silo-agent init --relay https://relay.example.com` (default
+  `https://silo-relay.neechan.pro`, `--relay off` for none). The URL travels in the
+  pairing QR, and the phone registers there automatically.
+- Phone: uses the relay from each desktop's pairing data and shows it
+  (read-only) on the desktop's detail screen with its `/v1/info`. The relay is
+  the desktop's choice, because the desktop is the one that pushes through it,
+  so the phone does not override it. Changing a desktop's relay means
+  `silo-agent init --relay …` followed by re-pairing (v1).
+
+### 6.5 Phone registration and push grants
+
+**Registration.** `POST /v1/phones` (phone-authenticated):
+
+```json
+{ "token": "<hex APNs token>", "env": "development|production", "topic": "com.leros1337.silo" }
+```
+
+The relay stores `phone id → {sig_pub, token, env, topic, updated}`. Rules:
+the first registration of a phone id fixes its `sig_pub` (later requests must be
+signed by the same key, which the self-certifying id already guarantees); a
+token may belong to only one phone id (`409` if another phone holds it); `topic`
+must be one the relay (or its upstream) can push to (`422` otherwise). The
+phone re-registers whenever its token changes and at least every 30 days.
+`200 {"registered":true}`.
+
+**Reclaiming a token (`409`).** If the token is held by another phone id
+(e.g. after "Reset Silo" while offline left a stale registration), the phone
+proves it receives pushes for that token:
+
+1. `POST /v1/phones/claim` (phone-authenticated), same body as registration.
+   The relay sends a **background** push (`apns-push-type: background`,
+   `apns-priority: 5`, payload `{"aps":{"content-available":1},
+   "silo_claim":{"nonce":"<b64u 16 bytes>"}}`) to that token and answers `202`.
+   At most 3 claims per phone id per hour.
+2. The app, which is in the foreground during this flow, receives the push and
+   calls `POST /v1/phones/claim/confirm` (phone-authenticated)
+   `{"nonce":"…"}` within 120 s. The relay then deletes the old registration
+   (and its revocations) and registers the token to the claiming phone: `200`.
+   Wrong, expired or foreign nonce: `403`.
+
+**Grant.** The phone authorises one desktop to wake it:
+
+```json
+{ "v": 1, "phone": "<phone id>", "desktop": "<desktop id>", "iat": 1764800000,
+  "sig": "<b64u raw ECDSA r||s>" }
+```
+
+`sig` is made with the phone's signing key over
+`"silo/v1/grant\n" + phone + "\n" + desktop + "\n" + decimal(iat)`.
+On `POST /v1/push` the relay requires: `grant.phone == body.phone`,
+`grant.desktop ==` the authenticated desktop, the phone is registered, `sig`
+verifies with the registered `sig_pub`, and the grant is not revoked. Grants
+don't expire; they are bound to the phone's key and revocable.
+
+**Revocation.** `POST /v1/phones/revoke` (phone-authenticated)
+`{ "desktop": "<desktop id>", "before": 1764900000 }` rejects that desktop's
+grants with `iat < before`. The phone sends it when it unpairs a desktop.
+Re-pairing issues a grant with a newer `iat`.
+
+### 6.6 Relay limits (defaults)
+
+| Scope | Limit |
+|---|---|
+| Push per desktop | 120 / hour (burst 30) |
+| Push per phone | 240 / hour |
+| Registrations per IP | 20 / hour |
+| WebSocket connects per desktop | 30 / hour |
+| Stash PUT per desktop | 120 / hour |
+| Unauthenticated requests per IP | 60 / minute |
+
+Over a limit: `429` with `Retry-After` (the relay is the last transport, so
+there is nothing to fall back to). Implementations may make these configurable.
+
+### 6.7 What a relay stores
+
+Persistently: per registered phone, its id, signing public key, APNs token,
+environment, topic, revocations and timestamps. Registrations are deleted on
+`DELETE /v1/phones`, on an APNs `410`, or after 180 days without a refresh.
+Transiently: stashed envelopes (≤ 120 s, E2E-encrypted) and open WebSockets.
+Never: plaintext, SSH keys or anything that identifies the servers you sign in
+to. Request logs, if kept, must not contain bodies or signatures.
 
 ## 7. Classifying data to sign
 
@@ -347,3 +612,38 @@ GitHub, GitLab or Bitbucket. Such a key works only with clients and servers
 that implement the draft (some patched or third-party SSH stacks). Git commit
 signing through `ssh-keygen -Y sign` needs an `ssh-keygen` that understands the
 key type. Keep a P-256 key for everyday use.
+
+### 8.2 Software keys (optional, extractable)
+
+Generated on the phone or imported, for algorithms the Secure Enclave can't do
+or for keys the user already has:
+
+| Type | Public key blob | Signature blob |
+|---|---|---|
+| `ssh-ed25519` (RFC 8709) | string `"ssh-ed25519"` ‖ string pk (32) | string `"ssh-ed25519"` ‖ string sig (64), Ed25519 over `data` |
+| `ecdsa-sha2-nistp256` | as §8 | as §8 (SHA-256) |
+| `ecdsa-sha2-nistp384` (RFC 5656) | string alg ‖ string `"nistp384"` ‖ string Q (97) | string alg ‖ string(mpint r ‖ mpint s), over SHA-384(`data`) |
+| `ecdsa-sha2-nistp521` (RFC 5656) | string alg ‖ string `"nistp521"` ‖ string Q (133) | string alg ‖ string(mpint r ‖ mpint s), over SHA-512(`data`) |
+
+RSA is not supported.
+
+**Storage on the phone.** The private key is encrypted (HPKE, `info =
+"silo/v1 software key"`) to a per-key Secure Enclave key-agreement key whose
+access control carries the key's `policy` (§4.4). The ciphertext lives in the
+keychain with `ThisDeviceOnly` accessibility (excluded from backups and iCloud).
+Every signature, and every export, decrypts it after the policy's
+authentication; the plaintext exists in app memory only for that operation.
+
+**Import / export** use the OpenSSH private key format
+(`-----BEGIN OPENSSH PRIVATE KEY-----`, PROTOCOL.key): unencrypted, or with
+`kdfname "bcrypt"` + cipher `aes256-ctr` (what `ssh-keygen` writes). The app
+also imports PKCS#8 PEM for ECDSA. Export always requires the key's
+authentication and offers a passphrase (strongly recommended; exporting without
+one needs an extra confirmation). Exported files are interoperable with
+`ssh-keygen`, `ssh-add` and Go's `x/crypto/ssh`.
+
+**Warning (shown when creating, importing and exporting a software key):**
+"Software keys are stored encrypted on this iPhone, **not inside the Secure
+Enclave**. They can be exported, and malware on a compromised device (for
+example a jailbroken iPhone) could extract them. Prefer Secure Enclave keys
+when your servers accept them."

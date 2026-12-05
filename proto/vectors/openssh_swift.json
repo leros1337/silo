@@ -1,0 +1,42 @@
+{
+  "description" : "OpenSSH private keys (PROTOCOL.key) exported by the Silo iOS app (§8.2): unencrypted, and bcrypt (16 rounds, 16-byte salt) + aes256-ctr with passphrase 'silo-test-vector-passphrase'. Parse with x/crypto/ssh; 'blob' is the expected public key.",
+  "openssh" : [
+    {
+      "blob" : "AAAAC3NzaC1lZDI1NTE5AAAAILkuYcxDhLxEGE3dI03UvDt3ZOwjEEVgvhDFMrpfkp-o",
+      "encrypted" : "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABBLC8giOk\nS2eoJyM+45kQOqAAAAEAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAILkuYcxDhLxEGE3d\nI03UvDt3ZOwjEEVgvhDFMrpfkp+oAAAAoC6Q51lulN1zuaVHl1hF4WY1ikJVXEWeGsw7D7\nidbvLGw5z7E296Q09ra8uEzq/+98Y92ediCbs8Jh3yYHbwq1RTMokhcIlkG94rmkhJDKwl\n6cr/yjg4WS25Gqnw19SXSl6L/ei0k1ujiuJ3BHrm5OoLNwBxX9ILzWWAnyUlf/RKuKNcMn\nLfFA3CCfFS8S4WGWnkHtVv6JTgKqLaRA0f18Y=\n-----END OPENSSH PRIVATE KEY-----\n",
+      "fingerprint" : "SHA256:0hYTawwqa2Lc48/atiMPvd1vIr2QiacM7HTnzXNf2yA",
+      "generator" : "Silo iOS SiloSSH OpenSSHPrivateKey.write",
+      "passphrase" : "silo-test-vector-passphrase",
+      "type" : "ssh-ed25519",
+      "unencrypted" : "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACC5LmHMQ4S8RBhN3SNN1Lw7d2TsIxBFYL4QxTK6X5KfqAAAAJgFFLaoBRS2\nqAAAAAtzc2gtZWQyNTUxOQAAACC5LmHMQ4S8RBhN3SNN1Lw7d2TsIxBFYL4QxTK6X5KfqA\nAAAEDgSxRE191CCk8vujGYlroIAgqL1CfGbM30qWK0QGdfa7kuYcxDhLxEGE3dI03UvDt3\nZOwjEEVgvhDFMrpfkp+oAAAAEXNpbG8gc3dpZnQgdmVjdG9yAQIDBA==\n-----END OPENSSH PRIVATE KEY-----\n"
+    },
+    {
+      "blob" : "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGGGjJKTWgYosl_HQprGqHmXocLuiivKBgAn6EdbNRNEUDrLN-dHy0dgUYJsXAUvgc9_H4Xyzn3bTBkcqGp7AZI",
+      "encrypted" : "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABCfmfvjhK\nORgfKF8Sa9dwyVAAAAEAAAAAEAAABoAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlz\ndHAyNTYAAABBBGGGjJKTWgYosl/HQprGqHmXocLuiivKBgAn6EdbNRNEUDrLN+dHy0dgUY\nJsXAUvgc9/H4Xyzn3bTBkcqGp7AZIAAACw0Pt+6dbO4gMpB3VIVIRh967QHkpePVUOARgo\nxKUYKBYE0849tuz9x1b8fdbwH/u6Ruxmrr2je+mOLKNqB1pnHyEW+jAXKhlkKAKZkmX0zs\nBsNO6qv7f4PsHIut4akbuYrBGETrGY2DHPbWNJnuwCQuCyX7cQhNRMZuuQloERsEUkwlVU\nt29+z04vqVEhRD+taTUxa+cz21FBbwZ5UPjuBIddbVest9ySBGn1rPa9TKU=\n-----END OPENSSH PRIVATE KEY-----\n",
+      "fingerprint" : "SHA256:vFuyU7ZPWhmJzCfTHbQUKHzRxCW1ozgxn32Css/CSZM",
+      "generator" : "Silo iOS SiloSSH OpenSSHPrivateKey.write",
+      "passphrase" : "silo-test-vector-passphrase",
+      "type" : "ecdsa-sha2-nistp256",
+      "unencrypted" : "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAaAAAABNlY2RzYS\n1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQRhhoySk1oGKLJfx0Kaxqh5l6HC7oor\nygYAJ+hHWzUTRFA6yzfnR8tHYFGCbFwFL4HPfx+F8s5920wZHKhqewGSAAAAsJqyR7Sask\ne0AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGGGjJKTWgYosl/H\nQprGqHmXocLuiivKBgAn6EdbNRNEUDrLN+dHy0dgUYJsXAUvgc9/H4Xyzn3bTBkcqGp7AZ\nIAAAAhAIq4gltkiAvFQ0/MgCfkzgjyoEYlyzuviwHB6wgm8sNXAAAAEXNpbG8gc3dpZnQg\ndmVjdG9yAQIDBAUG\n-----END OPENSSH PRIVATE KEY-----\n"
+    },
+    {
+      "blob" : "AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBBZZ5wj7c4rLenMrHzSPyzuQDrEJlf2Q04X2_F7DNNwC4B7-HAn7XM7K6KSv5jATvGdUFAubF6Ead36DXP1-RThWC1FLfvZgsk7mR7yKmfIA0_92Nv_Vbi8EbPXPDf8RZA",
+      "encrypted" : "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABAmbSxJX1\nCSUZ/vL6uDYGoMAAAAEAAAAAEAAACIAAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlz\ndHAzODQAAABhBBZZ5wj7c4rLenMrHzSPyzuQDrEJlf2Q04X2/F7DNNwC4B7+HAn7XM7K6K\nSv5jATvGdUFAubF6Ead36DXP1+RThWC1FLfvZgsk7mR7yKmfIA0/92Nv/Vbi8EbPXPDf8R\nZAAAAODmGGBuSXtDXu7PQuoKel1tPRa0avDjbsqy3BRyvU0xH1PO/QU2YlGci5utmnm4Li\nl/6bXJXCfDPFOw5abfLcuN4KzxSdIio2pcUZNxl908iBkP/J+yn1aTOzCe92ElM3SnEQkV\n3s67RAVUsmhHjVwNRAFFGfoYi1CQt8OyqO4Afd9jGDYm4Z0G+KLyvpEdmDIWjfzXrAIGwr\nQ3pPmI2/K1964FcDCLe3y3diQZb6kfK/K60T7pKNDQ9RTLYlcQepSMPBxH0XojFwxSVAQC\nx6O2xGar5vRbH9VYU2nrTkAmMw==\n-----END OPENSSH PRIVATE KEY-----\n",
+      "fingerprint" : "SHA256:ne+Mofh+VvcnM6FrRfTL6Zq1ZJRvI1JTuE7Ojjpjc/M",
+      "generator" : "Silo iOS SiloSSH OpenSSHPrivateKey.write",
+      "passphrase" : "silo-test-vector-passphrase",
+      "type" : "ecdsa-sha2-nistp384",
+      "unencrypted" : "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAiAAAABNlY2RzYS\n1zaGEyLW5pc3RwMzg0AAAACG5pc3RwMzg0AAAAYQQWWecI+3OKy3pzKx80j8s7kA6xCZX9\nkNOF9vxewzTcAuAe/hwJ+1zOyuikr+YwE7xnVBQLmxehGnd+g1z9fkU4VgtRS372YLJO5k\ne8ipnyANP/djb/1W4vBGz1zw3/EWQAAADg4H68pOB+vKQAAAATZWNkc2Etc2hhMi1uaXN0\ncDM4NAAAAAhuaXN0cDM4NAAAAGEEFlnnCPtzist6cysfNI/LO5AOsQmV/ZDThfb8XsM03A\nLgHv4cCftczsropK/mMBO8Z1QUC5sXoRp3foNc/X5FOFYLUUt+9mCyTuZHvIqZ8gDT/3Y2\n/9VuLwRs9c8N/xFkAAAAMQCKHt7jQXxE3BFIrut44AnnGflUPK4N1MxcWDrhS+B2S6Kjs+\nvN1f0vyYb1BeOZlqUAAAARc2lsbyBzd2lmdCB2ZWN0b3IBAgMEBQY=\n-----END OPENSSH PRIVATE KEY-----\n"
+    },
+    {
+      "blob" : "AAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlzdHA1MjEAAACFBAANrkBIGAZxJ40SCJbHqIb0IqFcbbPXAs8KM2vvWZBce2Ix36sGURMu3HIIkLc1Iu6EKPicbknIPR4ijf5C96AYkgBuLAlQ_x-keQRVxuI7C6fGCY4NyxyVdvqThl6lzW9MZIbKbjYRzS96Yu7OXpD9xVf2D-XzQ1eedlqo5lhAziZMrQ",
+      "encrypted" : "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABBaYIg8yu\nTxLz73feUcFoZHAAAAEAAAAAEAAACsAAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlz\ndHA1MjEAAACFBAANrkBIGAZxJ40SCJbHqIb0IqFcbbPXAs8KM2vvWZBce2Ix36sGURMu3H\nIIkLc1Iu6EKPicbknIPR4ijf5C96AYkgBuLAlQ/x+keQRVxuI7C6fGCY4NyxyVdvqThl6l\nzW9MZIbKbjYRzS96Yu7OXpD9xVf2D+XzQ1eedlqo5lhAziZMrQAAARCo5awLtjDFcWHlq2\nJJWLvGcta8DVhfqOzo/FbX170jiQ5cAiFEhErXATpfi32S/lDxaCnzO/vinYL9ecYp/V6t\nT9pF4qDfVdaLUHWVsXG4k7LfWLBzRX8C9vNDjIR0hx0li5IdpprhfZeqkfUbey+x3XJ8QU\nCn9cLjrymRFmgktwlsrAbuCDiB0SuF0IbvoUW+ZOIeexZZ8EqtL0Axf+TkQNxC/OXhYb73\nXRkoa/8wZ4rF5hBLR6sXGt5r4sx61VP+Is6S8AvwT9ZAsLTSaa6YFR+A2lUXQBWaZm0ZfO\n9R2S6GtE9vZ55raEaDV/wmLoTxYMh1s6Pt8vCmZCuOcZkEryTje9eMDfpkhiEuNEzUsA==\n-----END OPENSSH PRIVATE KEY-----\n",
+      "fingerprint" : "SHA256:dJhHBKQ3lgWL+gePTwFBT4ssJq6KynwcBHeOByFaEp8",
+      "generator" : "Silo iOS SiloSSH OpenSSHPrivateKey.write",
+      "passphrase" : "silo-test-vector-passphrase",
+      "type" : "ecdsa-sha2-nistp521",
+      "unencrypted" : "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAArAAAABNlY2RzYS\n1zaGEyLW5pc3RwNTIxAAAACG5pc3RwNTIxAAAAhQQADa5ASBgGcSeNEgiWx6iG9CKhXG2z\n1wLPCjNr71mQXHtiMd+rBlETLtxyCJC3NSLuhCj4nG5JyD0eIo3+QvegGJIAbiwJUP8fpH\nkEVcbiOwunxgmODcsclXb6k4Zepc1vTGSGym42Ec0vemLuzl6Q/cVX9g/l80NXnnZaqOZY\nQM4mTK0AAAEQVZ05ulWdOboAAAATZWNkc2Etc2hhMi1uaXN0cDUyMQAAAAhuaXN0cDUyMQ\nAAAIUEAA2uQEgYBnEnjRIIlseohvQioVxts9cCzwoza+9ZkFx7YjHfqwZREy7ccgiQtzUi\n7oQo+JxuScg9HiKN/kL3oBiSAG4sCVD/H6R5BFXG4jsLp8YJjg3LHJV2+pOGXqXNb0xkhs\npuNhHNL3pi7s5ekP3FV/YP5fNDV552WqjmWEDOJkytAAAAQgDNlETg83IiKGqWsU56NR2H\n4E8PQ0pf60Pxw03MnKEx1fzhnzZAtolTGO0qGvtlDMNmEKOS9aGgptQqUjIYJw0kBgAAAB\nFzaWxvIHN3aWZ0IHZlY3RvcgE=\n-----END OPENSSH PRIVATE KEY-----\n"
+    }
+  ],
+  "warning" : "THROWAWAY TEST KEYS. Public on purpose. Never use them for anything real."
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Silo v1 pairing UI vectors (PROTOCOL.md §5). Identities as in envelope.json. fingerprint = uppercase hex of SHA-256(sig_pub_x963)[0:8] in 4 dash groups. sas = first 4 bytes of SHA-256(\"silo/v1/sas\\n\" + desktop_id + \"\\n\" + phone_id + \"\\n\" + b64u(secret)) as big-endian uint32 mod 1000000, zero-padded to 6 digits.",
+  "desktop_id": "YCANZ_kwZVU408s7byxxdA",
+  "phone_id": "mxhZcyqL2g5hSK2OyaCPjQ",
+  "secret": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo",
+  "sas": "823662",
+  "sas_display": "823 662",
+  "desktop_fingerprint": "6020-0D67-F930-6555",
+  "phone_fingerprint": "9B18-5973-2A8B-DA0E"
+}

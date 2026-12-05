@@ -1,0 +1,64 @@
+{
+  "description": "Silo v1 relay vectors (PROTOCOL.md §6.2, §6.5). Identities as in envelope.json. ECDSA signatures are randomized: verify them, don't compare bytes.",
+  "devices": {
+    "desktop": "YCANZ_kwZVU408s7byxxdA",
+    "phone": "mxhZcyqL2g5hSK2OyaCPjQ"
+  },
+  "requests": [
+    {
+      "name": "desktop push",
+      "signer": "desktop",
+      "method": "POST",
+      "path": "/v1/push",
+      "ts": 1764800000,
+      "body": "{\"phone\":\"x\"}",
+      "signing_string": "silo/v1/req\nPOST\n/v1/push\nYCANZ_kwZVU408s7byxxdA\n1764800000\n_BvxVOVOgoV8nNNJvfkFoGD48J6YYdagoiaKQdg7Lhk",
+      "headers": {
+        "X-Silo-Device": "YCANZ_kwZVU408s7byxxdA",
+        "X-Silo-Key": "BMI7Osz0juh3kuxxdPZngOJ2dTdr3GEDuJP3h9Hn5DuQv7vT3YXPw4J6_iBjeEbastQxRu6KtBBn-R6Kla6cGLU",
+        "X-Silo-Signature": "px5bPLtU8hn9Re48__pgB1PjvrU9ji2lYdrYW8B8WLWXNdf9JOTcdzNKogZlZuwuUbtkrY_TmqKApkiIM4vzBg",
+        "X-Silo-Timestamp": "1764800000"
+      }
+    },
+    {
+      "name": "desktop websocket (empty body)",
+      "signer": "desktop",
+      "method": "GET",
+      "path": "/v1/relay/YCANZ_kwZVU408s7byxxdA/ws",
+      "ts": 1764800000,
+      "body": "",
+      "signing_string": "silo/v1/req\nGET\n/v1/relay/YCANZ_kwZVU408s7byxxdA/ws\nYCANZ_kwZVU408s7byxxdA\n1764800000\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+      "headers": {
+        "X-Silo-Device": "YCANZ_kwZVU408s7byxxdA",
+        "X-Silo-Key": "BMI7Osz0juh3kuxxdPZngOJ2dTdr3GEDuJP3h9Hn5DuQv7vT3YXPw4J6_iBjeEbastQxRu6KtBBn-R6Kla6cGLU",
+        "X-Silo-Signature": "vUGSu2zzseT-UVdi9pgcmp-bx0Eaihn2V6z_g5RKL2N3yEDwmTEEWpan7H3lhVreWcdrab0e0bdToEaOVa5dsg",
+        "X-Silo-Timestamp": "1764800000"
+      }
+    },
+    {
+      "name": "phone registration",
+      "signer": "phone",
+      "method": "POST",
+      "path": "/v1/phones",
+      "ts": 1764800000,
+      "body": "{\"token\":\"abababababababababababababababababababababababababababababababab\",\"env\":\"development\",\"topic\":\"com.leros1337.silo\"}",
+      "signing_string": "silo/v1/req\nPOST\n/v1/phones\nmxhZcyqL2g5hSK2OyaCPjQ\n1764800000\nabKrZlQ6UoUinAFFtiDYfN6G7EDoJ1FijjCaWScdS0c",
+      "headers": {
+        "X-Silo-Device": "mxhZcyqL2g5hSK2OyaCPjQ",
+        "X-Silo-Key": "BJ9NE81_pAugq2TCJvKBZvvTQM5awxYjM1kAp11pekqhgAodpP96lARcH75Emj1R54R4mJVu6XJhJBg5S7OgeIs",
+        "X-Silo-Signature": "Sd-uvla8tKdmoAMs9371Sx4NKsrVHpO65k4JdxTJQwnoqYoLDEeL6lLBDDH9M9DOYQwBcx5QSljroIyxJuWtYQ",
+        "X-Silo-Timestamp": "1764800000"
+      }
+    }
+  ],
+  "grant": {
+    "signing_string": "silo/v1/grant\nmxhZcyqL2g5hSK2OyaCPjQ\nYCANZ_kwZVU408s7byxxdA\n1764800000",
+    "grant": {
+      "v": 1,
+      "phone": "mxhZcyqL2g5hSK2OyaCPjQ",
+      "desktop": "YCANZ_kwZVU408s7byxxdA",
+      "iat": 1764800000,
+      "sig": "-IMkd9BKo43FE_vbBd-6jUps0gLNRuw39lscorNRanwJ-jAtfSbbVn90Tgp6pym6e7-ny363RDDrMxyfcSWysA"
+    }
+  }
+}
