@@ -1,0 +1,54 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "algorithm.mldsa87.picker" : {
+      "comment" : "Algorithm picker option for ML-DSA-87 keys (iOS 26+)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ML-DSA-87 (post-quantum, experimental)"
+          }
+        }
+      }
+    },
+    "algorithm.p256.picker" : {
+      "comment" : "Algorithm picker option for the default P-256 key",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "P-256 (ECDSA) — recommended"
+          }
+        }
+      }
+    },
+    "mldsa.warning.create" : {
+      "comment" : "Warning under the algorithm picker when ML-DSA-87 is selected",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Post-quantum ML-DSA-87 keys are not supported by most SSH servers and providers yet. Stock OpenSSH, GitHub, GitLab and Bitbucket don't accept them, and git commit signing needs an ssh-keygen that understands this key type. Keep a P-256 key for everyday use."
+          }
+        }
+      }
+    },
+    "mldsa.warning.short" : {
+      "comment" : "Warning on the detail screen of an ML-DSA-87 key",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Experimental post-quantum key: most SSH servers, GitHub, GitLab and Bitbucket don't accept ssh-mldsa-87 yet."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

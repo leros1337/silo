@@ -1,0 +1,10 @@
+// Shared build settings for Silo. Per-developer values go in Local.xcconfig
+// (gitignored; copy Local.xcconfig.example).
+
+BUNDLE_ID_PREFIX = com.leros1337
+DEVELOPMENT_TEAM =
+
+// APNs environment: entitlement value and what the app reports in phone records.
+APS_ENVIRONMENT = development
+
+#include? "Local.xcconfig"

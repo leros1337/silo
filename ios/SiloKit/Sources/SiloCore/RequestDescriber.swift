@@ -1,0 +1,105 @@
+import Foundation
+import SiloProtocol
+import SiloSSH
+
+/// What the approval UI and notification show. `title`/`detail`/`warning` come
+/// from the phone's own parse of `data` (§7); `reported*` fields are the
+/// desktop's advisory context and must be labelled as such.
+public struct RequestSummary: Hashable, Sendable {
+    public var title: String
+    public var detail: String
+    public var warning: String?
+    /// The SSH key on this phone matching `request.key`; nil = not on this phone.
+    public var keyName: String?
+    public var keyPolicy: KeyPolicy?
+    /// Algorithm of the requested key (from its blob).
+    public var keyAlgorithm: SSHKeyAlgorithm?
+    public var hostName: String?
+    public var hostFingerprint: String?
+    public var desktopName: String
+    public var reportedDesktop: String?
+    public var reportedProcess: String?
+    public var reportedProcessPath: String?
+    public var forwarded: Bool
+    public var expires: Int64
+}
+
+public enum RequestDescriber {
+    public static func describe(_ p: PendingRequest, keys: [KeyIndexEntry],
+                                knownHosts: [String: String] = KnownHosts.fingerprints) -> RequestSummary {
+        let req = p.request
+        let key = keys.first { $0.blob == req.key.data }
+        let ctx = req.ctx
+        var chain = ctx?.process?.chain ?? []
+        if chain.isEmpty, let n = ctx?.process?.name { chain = [n] }
+
+        var s = RequestSummary(
+            title: "", detail: "", warning: nil, keyName: key?.name, keyPolicy: key?.policy,
+            keyAlgorithm: SSHKeyAlgorithm(blob: req.key.data),
+            hostName: nil, hostFingerprint: nil, desktopName: p.desktopName,
+            reportedDesktop: ctx?.desktop, reportedProcess: chain.isEmpty ? nil : chain.joined(separator: " ← "),
+            reportedProcessPath: ctx?.process?.path, forwarded: ctx?.sessionBind?.forwarded ?? false,
+            expires: req.expires)
+
+        switch DataClassifier.classify(req.data.data) {
+        case let .sshsig(sig):
+            if sig.namespace == "git" {
+                s.title = String(localized: "Git signing")
+                s.detail = String(localized: "Git commit/tag signature (\(sig.hashAlgorithm))")
+            } else {
+                s.title = String(localized: "SSH signature")
+                s.detail = String(localized: "ssh-keygen -Y sign, namespace \"\(sig.namespace)\"")
+            }
+        case let .userAuth(ua):
+            s.title = String(localized: "SSH login")
+            // silo-agent always serialises host_key; empty means "no session-bind".
+            let bound = ctx?.sessionBind?.hostKey?.data.nilIfEmpty
+            let hostKey = ua.hostKey ?? bound
+            let fromDesktop = ua.hostKey == nil && bound != nil
+            if let hostKey {
+                let fp = SSHFingerprint.sha256(hostKey)
+                s.hostFingerprint = fp
+                s.hostName = knownHosts[fp]
+                let host = s.hostName ?? String(localized: "unknown host \(fp)")
+                s.detail = String(localized: "as \(ua.user) to \(host)")
+                if fromDesktop { s.detail += " " + String(localized: "(reported by desktop)") }
+            } else {
+                s.detail = String(localized: "as \(ua.user) (host not identified)")
+            }
+            var warnings: [String] = []
+            if let hk = ua.hostKey, let bound, hk != bound {
+                warnings.append(String(localized: "The host key in the request differs from the one the desktop reported."))
+            }
+            if ua.key != req.key.data {
+                warnings.append(String(localized: "The login is for a different key than the one requested."))
+            }
+            s.warning = warnings.isEmpty ? nil : warnings.joined(separator: " ")
+        case .unknown:
+            s.title = String(localized: "Unknown data")
+            s.detail = String(localized: "\(req.data.data.count) bytes that are neither a Git signature nor an SSH login")
+            s.warning = String(localized: "Only approve if you know exactly what this is.")
+        }
+        return s
+    }
+}
+
+public enum NotificationText {
+    /// e.g. "Git signing · mac-studio · key GitHub".
+    public static func title(_ s: RequestSummary) -> String {
+        let key = s.keyName.map { String(localized: "key \($0)") } ?? String(localized: "unknown key")
+        return [s.title, s.desktopName, key].joined(separator: " · ")
+    }
+
+    public static func body(_ s: RequestSummary) -> String {
+        var body = s.detail
+        if let w = s.warning { body = String(localized: "Warning: \(w)") + "\n" + body }
+        return body
+    }
+
+    public static let genericTitle = String(localized: "Silo")
+    public static let genericBody = String(localized: "Signature request — open Silo to review")
+}
+
+extension Data {
+    var nilIfEmpty: Data? { isEmpty ? nil : self }
+}

@@ -1,0 +1,34 @@
+import Foundation
+import SiloCore
+import SiloKeys
+
+/// Build-time configuration surfaced through Info.plist (see project.yml).
+enum AppConfig {
+    static let appGroup = Bundle.main.object(forInfoDictionaryKey: "SiloAppGroup") as? String
+    static let keychainGroup = Bundle.main.object(forInfoDictionaryKey: "SiloKeychainGroup") as? String
+    static let apnsEnvironment = (Bundle.main.object(forInfoDictionaryKey: "SiloAPNsEnvironment") as? String) ?? "development"
+
+    static var isSimulator: Bool {
+        #if targetEnvironment(simulator)
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// Transport identity: shared keychain group, readable by the NSE.
+    static var transportStorage: KeychainStorage { KeychainStorage(service: "silo.transport", accessGroup: keychainGroup) }
+    /// SSH key handles: app's default (private) access group.
+    static var sshKeyStorage: KeychainStorage { KeychainStorage(service: "silo.ssh-keys", accessGroup: nil) }
+
+    static var container: AppGroupContainer { .shared(groupID: appGroup) }
+
+    /// Secure Enclave on device; software keys on the simulator (no SEP), with a visible banner.
+    static var signingBackend: any SigningKeyBackend {
+        #if targetEnvironment(simulator)
+        SoftwareSigningBackend()
+        #else
+        SecureEnclaveSigningBackend()
+        #endif
+    }
+}

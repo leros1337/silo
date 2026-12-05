@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="w" x1="0" y1="560" x2="0" y2="740" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F2F8FF"/>
+      <stop offset="1" stop-color="#C9DDF6"/>
+    </linearGradient>
+    <linearGradient id="b" x1="0" y1="320" x2="0" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#A6E4FC"/>
+      <stop offset="1" stop-color="#6CBDF4"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(512 512) scale(0.88) translate(-512 -512)">
+  <!-- lower-left key (white): ring head left, bit pointing down near the S -->
+  <g fill="url(#w)" fill-rule="evenodd">
+    <path d="M 233 570 a 83 83 0 1 0 0.01 0 Z M 233 620 a 33 33 0 1 1 -0.01 0 Z"/>
+    <rect x="300" y="627" width="290" height="54" rx="14"/>
+    <rect x="490" y="660" width="30" height="70" rx="10"/>
+    <rect x="557" y="660" width="33" height="70" rx="10"/>
+  </g>
+  <!-- upper-right key (blue): bit pointing up inside the S bowl, ring head right -->
+  <g fill="url(#b)" fill-rule="evenodd">
+    <path d="M 867 327 a 73 73 0 1 0 0.01 0 Z M 867 371 a 29 29 0 1 1 -0.01 0 Z"/>
+    <rect x="500" y="374" width="320" height="54" rx="14"/>
+    <rect x="500" y="326" width="30" height="70" rx="10"/>
+    <rect x="562" y="338" width="30" height="58" rx="10"/>
+  </g>
+  <circle cx="853" cy="540" r="22" fill="#62B8F0"/>
+  </g>
+</svg>

@@ -1,0 +1,123 @@
+import Foundation
+import OSLog
+import SiloCore
+import SiloKeys
+import SiloProtocol
+import UserNotifications
+
+private let log = Logger(subsystem: "silo", category: "nse")
+
+/// Decrypts the `silo` envelope in a push — or, for large requests, fetches it
+/// first from the desktop / relay stash named by `silo_fetch` (§6.3) — verifies
+/// sender / clock / replay, stores the request in the app-group container and
+/// rewrites the notification text from the phone's own classification of the
+/// data. On any failure (or when the time budget runs out) the generic text is
+/// shown; unfetched notices are left for the app to fetch when it opens.
+/// Never logs payload contents.
+///
+/// `@unchecked Sendable`: mutable state is only touched under `lock`, and the
+/// content handler is called exactly once.
+final class NotificationService: UNNotificationServiceExtension, @unchecked Sendable {
+    private let lock = NSLock()
+    private var contentHandler: ((UNNotificationContent) -> Void)?
+    private var content: UNMutableNotificationContent?
+
+    override func didReceive(_ request: UNNotificationRequest,
+                             withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
+        let content = (request.content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
+        content.title = NotificationText.genericTitle
+        content.body = NotificationText.genericBody
+        content.threadIdentifier = SiloNotification.threadID
+        content.interruptionLevel = .timeSensitive
+        lock.withLock {
+            self.contentHandler = contentHandler
+            self.content = content
+        }
+
+        let group = Bundle.main.object(forInfoDictionaryKey: "SiloAppGroup") as? String
+        let container = AppGroupContainer.shared(groupID: group)
+        let processor: IncomingRequestProcessor
+        do {
+            processor = try Self.processor(container: container)
+        } catch {
+            log.notice("request not shown: identity unavailable")
+            finish(nil)
+            return
+        }
+
+        let userInfo = request.content.userInfo
+        if let notice = IncomingRequestProcessor.fetchNotice(from: userInfo) {
+            let now = Int64(Date().timeIntervalSince1970)
+            // Left for the app in case the fetch does not finish in time.
+            try? container.savePendingNotice(notice, now: now)
+            let relayOverride = Self.relayOverride(group: group)
+            Task {
+                do {
+                    let client = DeliveryClient()
+                    let pending = try await processor.process(notice: notice, relayOverride: relayOverride) { n, t in
+                        try await client.fetch(n, from: t)
+                    }
+                    container.removePendingNotice(id: notice.id)
+                    self.finish(Self.describe(pending, container: container))
+                } catch {
+                    if case IncomingError.fetchFailed = error {} else { container.removePendingNotice(id: notice.id) }
+                    log.notice("fetched request not shown: \(String(describing: error), privacy: .public)")
+                    self.finish(nil)
+                }
+            }
+            return
+        }
+
+        do {
+            let pending = try processor.process(userInfo: userInfo)
+            finish(Self.describe(pending, container: container))
+        } catch {
+            log.notice("request not shown: \(String(describing: error), privacy: .public)")
+            finish(nil)
+        }
+    }
+
+    override func serviceExtensionTimeWillExpire() {
+        finish(nil)
+    }
+
+    private struct Described: Sendable {
+        var summary: RequestSummary
+        var requestID: String
+    }
+
+    private static func describe(_ p: PendingRequest, container: AppGroupContainer) -> Described {
+        Described(summary: RequestDescriber.describe(p, keys: container.keyIndex.load()), requestID: p.id)
+    }
+
+    /// Delivers the content once; nil = generic text.
+    private func finish(_ described: Described?) {
+        let (handler, content): (((UNNotificationContent) -> Void)?, UNMutableNotificationContent?) = lock.withLock {
+            defer { contentHandler = nil; self.content = nil }
+            return (contentHandler, self.content)
+        }
+        guard let handler, let content else { return }
+        if let d = described {
+            content.title = NotificationText.title(d.summary)
+            content.body = NotificationText.body(d.summary)
+            content.categoryIdentifier = SiloNotification.category(for: d.summary.keyPolicy)
+            content.userInfo[SiloNotification.requestIDKey] = d.requestID
+            content.relevanceScore = 1
+        }
+        handler(content)
+    }
+
+    private static func processor(container: AppGroupContainer) throws -> IncomingRequestProcessor {
+        let keychainGroup = Bundle.main.object(forInfoDictionaryKey: "SiloKeychainGroup") as? String
+        let storage = KeychainStorage(service: "silo.transport", accessGroup: keychainGroup)
+        // Load only: the app creates the identity; the NSE must never mint a new one.
+        guard let identity = try TransportIdentityStore(storage: storage).load() else { throw IncomingError.unknownDesktop }
+        return IncomingRequestProcessor(identity: identity, container: container)
+    }
+
+    private static func relayOverride(group: String?) -> URL? {
+        let defaults = group.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+        guard let s = defaults.string(forKey: "relayOverride"), let u = URL(string: s), u.scheme == "https", u.host != nil else { return nil }
+        return u
+    }
+}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Preview signing (make ios-preview): only entitlements the team wildcard
+  profile allows. No push, no app group (storage falls back to the app's own
+  container), no time-sensitive notifications. UI and local key features only.
+-->
+<plist version="1.0">
+<dict>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(BUNDLE_ID_PREFIX).silo</string>
+		<string>$(AppIdentifierPrefix)$(BUNDLE_ID_PREFIX).silo.shared</string>
+	</array>
+</dict>
+</plist>
