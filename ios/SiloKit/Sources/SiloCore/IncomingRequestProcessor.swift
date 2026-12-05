@@ -12,6 +12,17 @@ public enum IncomingError: Error, Equatable, Sendable {
     case noticeMismatch
     /// §6.3: the envelope could not be fetched (or did not match the notice).
     case fetchFailed
+    /// §4.1: sign requests from desktops whose pairing isn't confirmed are dropped.
+    case unconfirmedDesktop
+}
+
+/// What an incoming push carried.
+public enum IncomingResult: Sendable {
+    case request(PendingRequest)
+    /// §5 step 6 `pair_ack`: the desktop record after applying it (removed if declined).
+    case pairing(DesktopRecord, PairAck.Status)
+    /// §4.5 `pair_revoke` from the desktop: it was removed (the app shows a banner).
+    case revoked(DesktopRecord)
 }
 
 /// Fetches a sealed envelope for a notice from a target (DeliveryClient.fetch in production).
@@ -56,11 +67,67 @@ public struct IncomingRequestProcessor: Sendable {
         try process(envelope: Self.envelope(from: userInfo))
     }
 
+    /// Inline `silo` envelope: a sign request or a `pair_ack`.
+    public func handle(userInfo: [AnyHashable: Any]) throws(IncomingError) -> IncomingResult {
+        try handle(envelope: Self.envelope(from: userInfo))
+    }
+
+    public func handle(envelope env: Envelope) throws(IncomingError) -> IncomingResult {
+        switch env.kind {
+        case .signRequest: return .request(try process(envelope: env))
+        case .pairAck: return try processPairAck(env)
+        case .pairRevoke: return try processPairRevoke(env)
+        default: throw .unexpectedKind
+        }
+    }
+
+    private var currentDesktops: [DesktopRecord] {
+        container.pruneUnconfirmed(now: Date(timeIntervalSince1970: TimeInterval(now())))
+        return container.desktops.load()
+    }
+
+    /// §5 step 6: verified like any envelope from the (possibly unconfirmed) desktop.
+    func processPairAck(_ env: Envelope) throws(IncomingError) -> IncomingResult {
+        guard let desktop = currentDesktops.first(where: { $0.id == env.from }), let peer = try? desktop.peer() else {
+            throw .unknownDesktop
+        }
+        let plaintext: Data
+        do { plaintext = try EnvelopeCrypto.open(env, as: identity, from: peer, now: now(), replay: replay) } catch { throw .envelope(error) }
+        guard let ack = try? JSONDecoder().decode(PairAck.self, from: plaintext) else { throw .badRequest }
+        var updated = desktop
+        switch ack.status {
+        case .paired:
+            container.markConfirmed(desktopID: desktop.id)
+            updated.confirmed = true
+        case .declined:
+            container.removeDesktop(id: desktop.id)
+        }
+        return .pairing(updated, ack.status)
+    }
+
+    /// §4.5: the desktop unpaired this phone. Verified like any envelope from a
+    /// currently paired desktop; then forget it and its requests, and queue the
+    /// grant revocation at its relay for the app (the extension doesn't call relays).
+    func processPairRevoke(_ env: Envelope) throws(IncomingError) -> IncomingResult {
+        guard let desktop = currentDesktops.first(where: { $0.id == env.from }), let peer = try? desktop.peer() else {
+            throw .unknownDesktop
+        }
+        let plaintext: Data
+        do { plaintext = try EnvelopeCrypto.open(env, as: identity, from: peer, now: now(), replay: replay) } catch { throw .envelope(error) }
+        guard (try? JSONDecoder().decode(PairRevoke.self, from: plaintext)) != nil else { throw .badRequest }
+        container.removeDesktop(id: desktop.id)
+        if let relay = desktop.relay {
+            RelayManager.enqueueRevocation(container: container, relay: relay, desktop: desktop.id, before: now())
+        }
+        return .revoked(desktop)
+    }
+
     public func process(envelope env: Envelope) throws(IncomingError) -> PendingRequest {
         guard env.kind == .signRequest else { throw .unexpectedKind }
-        guard let desktop = container.desktops.load().first(where: { $0.id == env.from }),
+        guard let desktop = currentDesktops.first(where: { $0.id == env.from }),
               let peer = try? desktop.peer()
         else { throw .unknownDesktop }
+        guard desktop.isConfirmed else { throw .unconfirmedDesktop }
         let t = now()
         let plaintext: Data
         do { plaintext = try EnvelopeCrypto.open(env, as: identity, from: peer, now: t, replay: replay) } catch { throw .envelope(error) }
@@ -78,24 +145,25 @@ public struct IncomingRequestProcessor: Sendable {
     /// `*.ts.net` names and hosts already stored for this desktop; without usable
     /// endpoints the stored ones are used. The relay URL never comes from the
     /// notice: it is the user override or the desktop's relay from pairing.
-    public func fetchTarget(for notice: FetchNotice, relayOverride: URL?) throws(IncomingError) -> DeliveryTarget {
+    public func fetchTarget(for notice: FetchNotice) throws(IncomingError) -> DeliveryTarget {
         guard notice.v == 1, notice.to == identity.deviceID, FetchNotice.isSafeID(notice.id) else { throw .noticeMismatch }
-        guard let desktop = container.desktops.load().first(where: { $0.id == notice.from }) else { throw .unknownDesktop }
+        guard let desktop = currentDesktops.first(where: { $0.id == notice.from }) else { throw .unknownDesktop }
+        guard desktop.isConfirmed else { throw .unconfirmedDesktop }
         let storedHosts = Set(desktop.endpoints.compactMap { URL(string: $0)?.host?.lowercased() })
         var endpoints = (notice.endpoints ?? []).compactMap { s -> URL? in
             guard PairingInvite.isDesktopEndpoint(s), let u = URL(string: s), let host = u.host?.lowercased() else { return nil }
             return storedHosts.contains(host) || TailscaleAddress.matches(host: host) ? u : nil
         }
         if endpoints.isEmpty { endpoints = desktop.endpoints.compactMap(URL.init(string:)) }
-        let relay = notice.relay == true ? (relayOverride ?? desktop.relay.flatMap(URL.init(string:))) : nil
+        let relay = notice.relay == true ? desktop.relayURL : nil
         return DeliveryTarget(endpoints: endpoints, relay: relay, desktopID: desktop.id)
     }
 
     /// Fetches the envelope named by the notice and processes it exactly like an
     /// inline envelope (verify, clock, replay, decrypt). If the request is already
     /// stored (the NSE got it first), returns the stored copy.
-    public func process(notice: FetchNotice, relayOverride: URL?, fetch: EnvelopeFetch) async throws(IncomingError) -> PendingRequest {
-        let target = try fetchTarget(for: notice, relayOverride: relayOverride)
+    public func process(notice: FetchNotice, fetch: EnvelopeFetch) async throws(IncomingError) -> PendingRequest {
+        let target = try fetchTarget(for: notice)
         if let existing = try? container.pending.get(id: notice.id), existing.desktopID == notice.from {
             return existing
         }

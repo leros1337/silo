@@ -2,10 +2,10 @@
 // Sources/Packages/Sources/SSHProtocolKit/OpenSSHPublicKeyWriter.swift.
 // Copyright (c) 2020 Max Goedjen. MIT License, see ios/THIRD_PARTY_NOTICES.md.
 //
-// Silo changes: ecdsa-sha2-nistp256 and ssh-mldsa-87 only (RSA, P-384 and
-// ML-DSA-65 dropped), a value type around the key bytes instead of a `Secret`
-// generic, blob parsing added, MD5 fingerprints and the macOS `Host` comment
-// dropped, and an `allowed_signers` line added.
+// Silo changes: no RSA and no ML-DSA-65; ecdsa-sha2-nistp256/384/521,
+// ssh-ed25519 (software keys, §8.2) and ssh-mldsa-87; a value type around the
+// key bytes instead of a `Secret` generic, blob parsing added, MD5 fingerprints
+// and the macOS `Host` comment dropped, and an `allowed_signers` line added.
 
 import CryptoKit
 import Foundation
@@ -15,6 +15,33 @@ public enum SSHKeyAlgorithm: String, Codable, Sendable, CaseIterable, Identifiab
     case ecdsaP256 = "ecdsa-sha2-nistp256"
     /// draft-sfluhrer-ssh-mldsa; Secure Enclave on iOS 26+ only.
     case mldsa87 = "ssh-mldsa-87"
+    /// Software keys only (§8.2).
+    case ed25519 = "ssh-ed25519"
+    case ecdsaP384 = "ecdsa-sha2-nistp384"
+    case ecdsaP521 = "ecdsa-sha2-nistp521"
+
+    /// Algorithms available for software (extractable) keys, in picker order.
+    public static let software: [SSHKeyAlgorithm] = [.ed25519, .ecdsaP256, .ecdsaP384, .ecdsaP521]
+
+    /// The SSH curve name for ECDSA algorithms.
+    public var curveName: String? {
+        switch self {
+        case .ecdsaP256: "nistp256"
+        case .ecdsaP384: "nistp384"
+        case .ecdsaP521: "nistp521"
+        default: nil
+        }
+    }
+
+    /// Private key size in bytes (ed25519 seed / ECDSA scalar); nil for ML-DSA.
+    public var privateKeySize: Int? {
+        switch self {
+        case .ed25519, .ecdsaP256: 32
+        case .ecdsaP384: 48
+        case .ecdsaP521: 66
+        case .mldsa87: nil
+        }
+    }
 
     public var id: String { rawValue }
     public var wireName: String { rawValue }
@@ -23,6 +50,9 @@ public enum SSHKeyAlgorithm: String, Codable, Sendable, CaseIterable, Identifiab
         switch self {
         case .ecdsaP256: "P-256 (ECDSA)"
         case .mldsa87: "ML-DSA-87"
+        case .ed25519: "Ed25519"
+        case .ecdsaP384: "ECDSA P-384"
+        case .ecdsaP521: "ECDSA P-521"
         }
     }
 
@@ -31,6 +61,9 @@ public enum SSHKeyAlgorithm: String, Codable, Sendable, CaseIterable, Identifiab
         switch self {
         case .ecdsaP256: 65
         case .mldsa87: 2592
+        case .ed25519: 32
+        case .ecdsaP384: 97
+        case .ecdsaP521: 133
         }
     }
 
@@ -75,38 +108,47 @@ public struct SSHPublicKey: Hashable, Sendable {
         switch algorithm {
         case .ecdsaP256: try self.init(x963: keyData)
         case .mldsa87: try self.init(mldsa87: keyData)
+        case .ed25519:
+            guard keyData.count == 32, (try? Curve25519.Signing.PublicKey(rawRepresentation: keyData)) != nil else { throw .invalidKey }
+            self.init(validated: .ed25519, keyData)
+        case .ecdsaP384:
+            guard keyData.count == 97, keyData.first == 4, (try? P384.Signing.PublicKey(x963Representation: keyData)) != nil else { throw .invalidKey }
+            self.init(validated: .ecdsaP384, keyData)
+        case .ecdsaP521:
+            guard keyData.count == 133, keyData.first == 4, (try? P521.Signing.PublicKey(x963Representation: keyData)) != nil else { throw .invalidKey }
+            self.init(validated: .ecdsaP521, keyData)
         }
+    }
+
+    private init(validated algorithm: SSHKeyAlgorithm, _ keyData: Data) {
+        self.algorithm = algorithm
+        self.keyData = Data(keyData)
     }
 
     /// Parses an SSH public key blob (RFC 5656 §3.1 / draft-sfluhrer-ssh-mldsa).
     public init(blob: Data) throws(SSHWireError) {
         var r = SSHReader(blob)
-        let alg = try r.readStringUTF8()
-        switch alg {
-        case SSHKeyType.ecdsaP256:
-            let curve = try r.readString()
+        guard let alg = SSHKeyAlgorithm(rawValue: try r.readStringUTF8()) else { throw .wrongAlgorithm }
+        if let curve = alg.curveName {
+            let c = try r.readString()
             let q = try r.readString()
             try r.ensureAtEnd()
-            guard curve == Data(SSHKeyType.curveP256.utf8) else { throw .wrongAlgorithm }
-            try self.init(x963: q)
-        case SSHKeyType.mldsa87:
+            guard c == Data(curve.utf8) else { throw .wrongAlgorithm }
+            try self.init(algorithm: alg, keyData: q)
+        } else {
             let pk = try r.readString()
             try r.ensureAtEnd()
-            try self.init(mldsa87: pk)
-        default:
-            throw .wrongAlgorithm
+            try self.init(algorithm: alg, keyData: pk)
         }
     }
 
     public var blob: Data {
-        switch algorithm {
-        case .ecdsaP256:
-            // string "ecdsa-sha2-nistp256" ‖ string "nistp256" ‖ string Q
-            SSHKeyType.ecdsaP256.lengthAndData + SSHKeyType.curveP256.lengthAndData + keyData.lengthAndData
-        case .mldsa87:
-            // string "ssh-mldsa-87" ‖ string pk
-            SSHKeyType.mldsa87.lengthAndData + keyData.lengthAndData
+        if let curve = algorithm.curveName {
+            // string "ecdsa-sha2-nistpNNN" ‖ string "nistpNNN" ‖ string Q (RFC 5656)
+            return algorithm.wireName.lengthAndData + curve.lengthAndData + keyData.lengthAndData
         }
+        // string "ssh-ed25519" ‖ string pk (RFC 8709) / string "ssh-mldsa-87" ‖ string pk
+        return algorithm.wireName.lengthAndData + keyData.lengthAndData
     }
 
     /// OpenSSH SHA256 fingerprint (`SHA256:` + unpadded base64).

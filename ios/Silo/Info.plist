@@ -64,6 +64,10 @@
 	<string>group.$(BUNDLE_ID_PREFIX).silo</string>
 	<key>SiloKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)$(BUNDLE_ID_PREFIX).silo.shared</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

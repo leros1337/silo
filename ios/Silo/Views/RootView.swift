@@ -31,6 +31,11 @@ struct RootView: View {
                     }
             }
         }
+        .alert("Notifications", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
+            Button("OK", role: .cancel) { model.notice = nil }
+        } message: {
+            Text(model.notice ?? "")
+        }
         .sheet(item: $model.presentedRequest) { ApprovalSheet(request: $0) }
         .sheet(item: $model.pairingInvite) { PairConfirmView(invite: $0) }
     }

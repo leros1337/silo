@@ -27,7 +27,7 @@ struct FetchNoticeProcessingTests {
         let req = SignRequest(key: Data([1]), data: Data(repeating: 0x42, count: 7000), expires: f.now + 60)
         let env = try f.requestEnvelope(req)
         let seen = Mutex<[DeliveryTarget]>([])
-        let p = try await f.processor.process(notice: notice(f), relayOverride: nil) { _, target in
+        let p = try await f.processor.process(notice: notice(f)) { _, target in
             seen.withLock { $0.append(target) }
             return env
         }
@@ -37,24 +37,24 @@ struct FetchNoticeProcessingTests {
         #expect(t.endpoints.map(\.absoluteString) == ["http://100.101.102.103:7465"])
         #expect(t.relay?.absoluteString == "https://relay.example.dev")
         // Fetched twice (NSE then app): the stored request is returned, no replay error.
-        let again = try await f.processor.process(notice: notice(f), relayOverride: nil) { _, _ in env }
+        let again = try await f.processor.process(notice: notice(f)) { _, _ in env }
         #expect(again == p)
     }
 
     @Test func rejectsNoticeForOtherPhoneOrUnknownDesktop() async throws {
         let f = try Fixture()
         await #expect(throws: IncomingError.noticeMismatch) {
-            try await f.processor.process(notice: notice(f, to: "someone-else"), relayOverride: nil) { _, _ in
+            try await f.processor.process(notice: notice(f, to: "someone-else")) { _, _ in
                 Issue.record("must not fetch"); throw DeliveryError.unreachable
             }
         }
         var n = notice(f)
         n.from = SoftwareTransportIdentity.generate().deviceID
         await #expect(throws: IncomingError.unknownDesktop) {
-            try await f.processor.process(notice: n, relayOverride: nil) { _, _ in throw DeliveryError.unreachable }
+            try await f.processor.process(notice: n) { _, _ in throw DeliveryError.unreachable }
         }
         await #expect(throws: IncomingError.noticeMismatch) {
-            try await f.processor.process(notice: notice(f, id: "../x"), relayOverride: nil) { _, _ in throw DeliveryError.unreachable }
+            try await f.processor.process(notice: notice(f, id: "../x")) { _, _ in throw DeliveryError.unreachable }
         }
     }
 
@@ -64,14 +64,14 @@ struct FetchNoticeProcessingTests {
         env.ct[0] ^= 1
         let tampered = env
         await #expect(throws: IncomingError.envelope(.badSignature)) {
-            try await f.processor.process(notice: notice(f), relayOverride: nil) { _, _ in tampered }
+            try await f.processor.process(notice: notice(f)) { _, _ in tampered }
         }
     }
 
     @Test func fetchFailureIsReported() async throws {
         let f = try Fixture()
         await #expect(throws: IncomingError.fetchFailed) {
-            try await f.processor.process(notice: notice(f), relayOverride: nil) { _, _ in throw DeliveryError.unreachable }
+            try await f.processor.process(notice: notice(f)) { _, _ in throw DeliveryError.unreachable }
         }
     }
 
@@ -84,14 +84,14 @@ struct FetchNoticeProcessingTests {
             "http://mac.tail1234.ts.net:7465", "http://[fd7a:115c:a1e0::1]:7465", "file:///etc/passwd",
             "http://100.200.1.1:7465", // outside 100.64.0.0/10
         ], relay: false)
-        let t = try f.processor.fetchTarget(for: n, relayOverride: nil)
+        let t = try f.processor.fetchTarget(for: n)
         #expect(t.endpoints.map(\.absoluteString) == [
             "http://100.101.102.103:7465", "http://mac.tail1234.ts.net:7465", "http://[fd7a:115c:a1e0::1]:7465",
         ])
         #expect(t.relay == nil)
-        let o = try f.processor.fetchTarget(for: notice(f, endpoints: nil), relayOverride: URL(string: "https://mine.example"))
+        let o = try f.processor.fetchTarget(for: notice(f, endpoints: nil))
         #expect(o.endpoints.map(\.absoluteString) == ["http://100.101.102.103:7465"], "no endpoints → stored ones")
-        #expect(o.relay?.absoluteString == "https://mine.example")
+        #expect(o.relay?.absoluteString == "https://relay.example.dev", "the desktop's relay from pairing")
     }
 
     @Test func storedNoticesForTheApp() throws {

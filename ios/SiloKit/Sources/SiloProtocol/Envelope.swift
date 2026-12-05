@@ -5,6 +5,10 @@ public enum EnvelopeKind: String, Codable, Sendable, CaseIterable {
     case signRequest = "sign_request"
     case signResponse = "sign_response"
     case pairConfirm = "pair_confirm"
+    /// §5 step 6: desktop → phone, the user's decision on the computer.
+    case pairAck = "pair_ack"
+    /// §4.5: either side unpairs.
+    case pairRevoke = "pair_revoke"
     case phoneUpdate = "phone_update"
 
     /// Accepted |now − ts| in seconds (PROTOCOL.md §3.3).

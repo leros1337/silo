@@ -6,11 +6,12 @@ import Testing
 /// Records requests and answers them from a per-URL table. Unknown URLs fail
 /// with a connection error, like an unreachable Tailscale peer.
 final class StubURLProtocol: URLProtocol {
-    enum Answer: Sendable { case status(Int), body(Int, Data), connectionError }
+    enum Answer: Sendable { case status(Int), body(Int, Data), full(Int, Data, [String: String]), connectionError, hang }
     struct State: Sendable {
         var answers: [String: Answer] = [:]
         var seen: [(url: String, timeout: TimeInterval, body: Data?)] = []
         var methods: [String] = []
+        var headers: [[String: String]] = []
     }
     static let state = Mutex(State())
 
@@ -19,6 +20,7 @@ final class StubURLProtocol: URLProtocol {
     static var seenTimeouts: [TimeInterval] { state.withLock { $0.seen.map(\.timeout) } }
     static var lastBody: Data? { state.withLock { $0.seen.last?.body } }
     static var methods: [String] { state.withLock { $0.methods } }
+    static var lastHeaders: [String: String] { state.withLock { $0.headers.last ?? [:] } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -34,21 +36,33 @@ final class StubURLProtocol: URLProtocol {
         }
         let answer = Self.state.withLock { s -> Answer in
             s.seen.append((url, request.timeoutInterval, body))
-            s.methods.append(request.httpMethod ?? "GET")
-            return s.answers[url] ?? .connectionError
+            let method = request.httpMethod ?? "GET"
+            s.methods.append(method)
+            s.headers.append(request.allHTTPHeaderFields ?? [:])
+            // "METHOD url" entries win over plain "url" entries.
+            return s.answers["\(method) \(url)"] ?? s.answers[url] ?? .connectionError
         }
         switch answer {
         case .connectionError:
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+        case .hang:
+            // Never answers, like a dead Tailscale peer whose SYNs go nowhere.
+            let timeout = request.timeoutInterval
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
+                guard let self else { return }
+                self.client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+            }
         case let .status(code):
             respond(code, Data("{}".utf8))
         case let .body(code, data):
             respond(code, data)
+        case let .full(code, data, headers):
+            respond(code, data, headers)
         }
     }
 
-    private func respond(_ code: Int, _ data: Data) {
-        let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1", headerFields: nil)!
+    private func respond(_ code: Int, _ data: Data, _ headers: [String: String]? = nil) {
+        let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)

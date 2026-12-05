@@ -26,7 +26,11 @@ struct SiloApp: App {
         .onChange(of: phase) { _, new in
             if new == .active {
                 delegate.model.refresh()
-                Task { await delegate.model.fetchStoredNotices() }
+                delegate.model.checkKeyInvalidation()
+                Task {
+                    await delegate.model.fetchStoredNotices()
+                    await delegate.model.relaySync()
+                }
             }
         }
     }
@@ -53,6 +57,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         model.updateAPNsToken(deviceToken)
     }
 
+    /// §6.5 token reclaim: the relay's background push (`content-available`)
+    /// carries `silo_claim.nonce`; hand it to the waiting reclaim.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        if let nonce = ClaimNonceInbox.nonce(from: userInfo) {
+            model.receivedClaimNonce(nonce)
+            completionHandler(.newData)
+        } else {
+            completionHandler(.noData)
+        }
+    }
+
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
         log.error("APNs registration failed")
     }
@@ -63,8 +79,10 @@ private struct PushInfo: Sendable {
     var requestID: String?
     var envelope: Envelope?
     var notice: FetchNotice?
+    var claimNonce: String?
 
     init(_ userInfo: [AnyHashable: Any]) {
+        claimNonce = ClaimNonceInbox.nonce(from: userInfo)
         requestID = userInfo[SiloNotification.requestIDKey] as? String
         envelope = try? IncomingRequestProcessor.envelope(from: userInfo)
         notice = IncomingRequestProcessor.fetchNotice(from: userInfo)
@@ -75,6 +93,10 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         let info = PushInfo(notification.request.content.userInfo)
+        if let nonce = info.claimNonce {
+            await MainActor.run { model.receivedClaimNonce(nonce) }
+            return []
+        }
         await presentIfIdle(info)
         return [.banner, .list, .sound]
     }
@@ -98,6 +120,9 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     private func handle(action: String, info: PushInfo) async {
         guard let p = await model.ingest(requestID: info.requestID, envelope: info.envelope, notice: info.notice) else { return }
         switch action {
+        case SiloNotification.approveAction where !canApproveInBackground(p) && UIApplication.shared.applicationState != .active:
+            // Only "Tap to approve" keys sign without the app UI (§4.4).
+            model.presentedRequest = p
         case SiloNotification.approveAction:
             // presence keys: signed right here, possibly in the background (the
             // action is .authenticationRequired, so the phone was unlocked).
@@ -108,5 +133,12 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         default:
             model.presentedRequest = p
         }
+    }
+}
+
+extension AppDelegate {
+    @MainActor
+    fileprivate func canApproveInBackground(_ p: PendingRequest) -> Bool {
+        model.keys.first { $0.blob == p.request.key.data }?.policy.allowsBackgroundApproval ?? false
     }
 }

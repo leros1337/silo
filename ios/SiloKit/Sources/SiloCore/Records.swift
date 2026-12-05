@@ -11,17 +11,35 @@ public struct DesktopRecord: Codable, Hashable, Sendable, Identifiable {
     public var kem: Data
     public var sig: Data
     public var endpoints: [String]
+    /// Relay URL from the pairing QR (§5). The relay is the desktop's choice (§6.4):
+    /// the phone never overrides it, and never takes one from a push notice (§6.3).
+    /// Records written by older builds may carry a `relayOverride` key; it is ignored.
     public var relay: String?
     public var pairedAt: Date
+    /// The push grant last handed to this desktop (§6.5); nil = it cannot wake the phone.
+    public var grant: Grant?
+    /// §5: false until the computer confirms the SAS (200 / `pair_ack`). Absent in
+    /// records from before the SAS step → confirmed.
+    public var confirmed: Bool?
+
+    public var isConfirmed: Bool { confirmed ?? true }
+    /// §5 fingerprint of the desktop's signing key, e.g. `6020-0D67-F930-6555`.
+    public var fingerprint: String { PairingCodes.fingerprint(signingPublicKey: sig) }
+    /// "New" badge: paired within the last 7 days (§4.1).
+    public func isNew(now: Date = Date()) -> Bool { now.timeIntervalSince(pairedAt) < 7 * 86_400 }
+
+    public var relayURL: URL? { relay.flatMap(URL.init(string:)) }
 
     public init(id: String, name: String, os: String?, kem: Data, sig: Data, endpoints: [String], relay: String?, pairedAt: Date) {
         self.id = id; self.name = name; self.os = os; self.kem = kem; self.sig = sig
         self.endpoints = endpoints; self.relay = relay; self.pairedAt = pairedAt
     }
 
+    /// A new pairing: unconfirmed until the computer confirms the SAS.
     public init(invite: PairingInvite, pairedAt: Date) {
         self.init(id: invite.id, name: invite.name, os: invite.os, kem: invite.kem.data, sig: invite.sig.data,
                   endpoints: invite.endpoints, relay: invite.relay, pairedAt: pairedAt)
+        confirmed = false
     }
 
     public func peer() throws -> Peer {
@@ -38,12 +56,39 @@ public struct KeyIndexEntry: Codable, Hashable, Sendable, Identifiable {
     public var name: String
     public var policy: KeyPolicy
     public var blob: Data
+    /// Strict key invalidated by a biometric enrolment change (absent in older files).
+    public var invalidated: Bool?
+    /// Absent in older files → Secure Enclave.
+    public var storage: KeyStorageKind?
 
-    public init(id: String, name: String, policy: KeyPolicy, blob: Data) {
+    public var isInvalidated: Bool { invalidated ?? false }
+    public var keyStorage: KeyStorageKind { storage ?? .secureEnclave }
+
+    public init(id: String, name: String, policy: KeyPolicy, blob: Data, invalidated: Bool = false,
+                storage: KeyStorageKind = .secureEnclave) {
         self.id = id; self.name = name; self.policy = policy; self.blob = blob
+        self.invalidated = invalidated ? true : nil
+        self.storage = storage == .software ? .software : nil
     }
 
-    public init(_ key: SSHKey) { self.init(id: key.id, name: key.name, policy: key.policy, blob: key.blob) }
+    public init(_ key: SSHKey) {
+        self.init(id: key.id, name: key.name, policy: key.policy, blob: key.blob, invalidated: key.invalidated, storage: key.storage)
+    }
+}
+
+/// Clipboard settings for an exported private key: this device only, gone after 60 s.
+public enum SensitiveClipboard {
+    public static let lifetime: TimeInterval = 60
+    public struct Policy: Equatable, Sendable {
+        public var localOnly: Bool
+        public var expiration: Date
+    }
+    public static func policy(now: Date = Date()) -> Policy { Policy(localOnly: true, expiration: now.addingTimeInterval(lifetime)) }
+}
+
+public enum KeyAdvice {
+    /// Backup nudge: a single Secure Enclave key can't be exported or recovered.
+    public static func showBackupTip(keyCount: Int, dismissed: Bool) -> Bool { keyCount == 1 && !dismissed }
 }
 
 /// A decrypted, verified sign request waiting for the user.

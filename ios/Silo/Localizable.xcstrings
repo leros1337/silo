@@ -25,6 +25,78 @@
         }
       }
     },
+    "export.no_passphrase.confirm" : {
+      "comment" : "Second confirmation before exporting a software key without a passphrase",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export without a passphrase? Anyone who gets the file can use this key."
+          }
+        }
+      }
+    },
+    "key.invalidated.badge" : {
+      "comment" : "Red badge on an invalidated strict key in the key list",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalidated"
+          }
+        }
+      }
+    },
+    "key.invalidated.message" : {
+      "comment" : "Shown for a strict key invalidated by a biometric enrolment change",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This key was invalidated by a Face ID change. Create a new key and replace it on your servers."
+          }
+        }
+      }
+    },
+    "key.invalidated.software.message" : {
+      "comment" : "Shown for a strict software key whose wrapping key was invalidated",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This key was invalidated by a Face ID change and can't be decrypted anymore. Import a backup or create a new key and replace it on your servers."
+          }
+        }
+      }
+    },
+    "key.se.not_exportable" : {
+      "comment" : "Detail view note for Secure Enclave keys",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secure Enclave keys can't be exported. The private key never leaves this iPhone."
+          }
+        }
+      }
+    },
+    "keys.backup.tip" : {
+      "comment" : "Dismissible tip in the Keys tab when there is exactly one key",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep a second key (or a hardware key) registered on your servers: Secure Enclave keys can't be exported or recovered."
+          }
+        }
+      }
+    },
     "mldsa.warning.create" : {
       "comment" : "Warning under the algorithm picker when ML-DSA-87 is selected",
       "extractionState" : "manual",
@@ -45,6 +117,114 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Experimental post-quantum key: most SSH servers, GitHub, GitLab and Bitbucket don't accept ssh-mldsa-87 yet."
+          }
+        }
+      }
+    },
+    "policy.biometry.name" : {
+      "comment" : "Key policy name: biometry bound to current enrolment",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face ID only, strict"
+          }
+        }
+      }
+    },
+    "policy.biometry.warning" : {
+      "comment" : "Warning shown when the strict Face ID policy is selected",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strict keys are bound to the faces and fingerprints enrolled right now. Adding a fingerprint or an alternate appearance, or resetting Face ID, permanently destroys this key. You'll need to create a new key and replace it on your servers. Keep a backup key."
+          }
+        }
+      }
+    },
+    "policy.presence.footer" : {
+      "comment" : "Footer under the policy picker for Tap to approve",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone must be unlocked and you tap Approve on the notification. No app launch or Face ID per use."
+          }
+        }
+      }
+    },
+    "policy.presence.name" : {
+      "comment" : "Key policy name: device unlocked + tap Approve in the notification",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap to approve"
+          }
+        }
+      }
+    },
+    "policy.user_presence.footer" : {
+      "comment" : "Footer under the policy picker for Face ID or passcode",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Every signature needs Face ID or Touch ID, or the device passcode. Keeps working when you change enrolled faces or fingers."
+          }
+        }
+      }
+    },
+    "policy.user_presence.name" : {
+      "comment" : "Key policy name (default): Face ID / Touch ID with passcode fallback",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face ID or passcode"
+          }
+        }
+      }
+    },
+    "software.warning" : {
+      "comment" : "Required warning shown when creating, importing and exporting a software key, and on its detail screen",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Software keys are stored encrypted on this iPhone, not inside the Secure Enclave. They can be exported, and malware on a compromised device (for example a jailbroken iPhone) could extract them. Prefer Secure Enclave keys when your servers accept them."
+          }
+        }
+      }
+    },
+    "storage.secure_enclave" : {
+      "comment" : "Storage badge",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secure Enclave"
+          }
+        }
+      }
+    },
+    "storage.software" : {
+      "comment" : "Storage badge",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Software"
           }
         }
       }

@@ -63,58 +63,51 @@ public struct SignResponse: Codable, Hashable, Sendable {
     public static func error(_ message: String) -> SignResponse { .init(status: .error, error: message) }
 }
 
-/// Key `policy` values (§4.4).
+/// Key `policy` values (§4.4), in picker order.
 public enum KeyPolicy: String, Codable, Sendable, CaseIterable, Identifiable {
-    /// Face ID / Touch ID every use (optionally reused for a short window).
+    /// "Face ID or passcode" (default): Face ID / Touch ID with passcode fallback.
+    /// Survives biometric enrolment changes.
+    case userPresence = "user_presence"
+    /// "Face ID only, strict": bound to the biometrics enrolled at creation; any
+    /// enrolment change permanently invalidates the key.
     case biometry
-    /// Device unlocked + tap "Approve"; no app launch needed.
+    /// "Tap to approve": device unlocked + tap "Approve"; no app launch needed.
     case presence
+
+    public static let `default`: KeyPolicy = .userPresence
     public var id: String { rawValue }
 }
 
+/// Phone record in `pair_confirm` / `phone_update` (§4.3). Desktops never learn
+/// the APNs token (§3.4): the phone registers it with the relay itself and hands
+/// out push grants (§6.5). Old `apns` / `apns_env` fields are ignored on decode.
 public struct PhoneRecord: Codable, Hashable, Sendable {
     public var id: String
     public var name: String
     public var kem: B64
     public var sig: B64
-    /// Hex APNs device token.
-    public var apns: String
-    /// "development" | "production".
-    public var apnsEnv: String
-    enum CodingKeys: String, CodingKey { case id, name, kem, sig, apns, apnsEnv = "apns_env" }
 
-    public init(id: String, name: String, kem: B64, sig: B64, apns: String, apnsEnv: String) {
-        self.id = id; self.name = name; self.kem = kem; self.sig = sig; self.apns = apns; self.apnsEnv = apnsEnv
+    public init(id: String, name: String, kem: B64, sig: B64) {
+        self.id = id; self.name = name; self.kem = kem; self.sig = sig
     }
+}
 
-    // PROTOCOL.md §3.4: optional fields are omitted, never sent empty.
-    // `apns` is absent until the phone has registered for remote notifications.
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        name = try c.decode(String.self, forKey: .name)
-        kem = try c.decode(B64.self, forKey: .kem)
-        sig = try c.decode(B64.self, forKey: .sig)
-        apns = try c.decodeIfPresent(String.self, forKey: .apns) ?? ""
-        apnsEnv = try c.decode(String.self, forKey: .apnsEnv)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(name, forKey: .name)
-        try c.encode(kem, forKey: .kem)
-        try c.encode(sig, forKey: .sig)
-        if !apns.isEmpty { try c.encode(apns, forKey: .apns) }
-        try c.encode(apnsEnv, forKey: .apnsEnv)
-    }
+/// Where a key's private half lives (§4.3). Absent on the wire = Secure Enclave.
+public enum KeyStorageKind: String, Codable, Sendable, CaseIterable {
+    case secureEnclave = "secure_enclave"
+    /// Extractable key, HPKE-sealed to a per-key Secure Enclave key (§8.2).
+    case software
 }
 
 public struct KeyRecord: Codable, Hashable, Sendable {
     public var name: String
     public var blob: B64
     public var policy: String
-    public init(name: String, blob: B64, policy: String) { self.name = name; self.blob = blob; self.policy = policy }
+    /// `software` for software keys; omitted (= `secure_enclave`) otherwise.
+    public var storage: KeyStorageKind?
+    public init(name: String, blob: B64, policy: String, storage: KeyStorageKind? = nil) {
+        self.name = name; self.blob = blob; self.policy = policy; self.storage = storage
+    }
 }
 
 /// §4.3 phone → desktop.
@@ -122,14 +115,35 @@ public struct PairConfirm: Codable, Hashable, Sendable {
     public var secret: B64
     public var phone: PhoneRecord
     public var keys: [KeyRecord]
-    public init(secret: B64, phone: PhoneRecord, keys: [KeyRecord]) { self.secret = secret; self.phone = phone; self.keys = keys }
+    /// §6.5 push grant; omitted when the phone could not register with the relay.
+    public var grant: Grant?
+    public init(secret: B64, phone: PhoneRecord, keys: [KeyRecord], grant: Grant? = nil) {
+        self.secret = secret; self.phone = phone; self.keys = keys; self.grant = grant
+    }
+}
+
+/// §5 step 6: desktop → phone result of the pairing confirmation on the computer.
+public struct PairAck: Codable, Hashable, Sendable {
+    public enum Status: String, Codable, Sendable { case paired, declined }
+    public var status: Status
+    public init(status: Status) { self.status = status }
+}
+
+/// §4.5 `pair_revoke`, either direction.
+public struct PairRevoke: Codable, Hashable, Sendable {
+    public var reason: String
+    public init(reason: String = "unpaired") { self.reason = reason }
 }
 
 /// §4.4 phone → desktop: same as `pair_confirm` without `secret`.
 public struct PhoneUpdate: Codable, Hashable, Sendable {
     public var phone: PhoneRecord
     public var keys: [KeyRecord]
-    public init(phone: PhoneRecord, keys: [KeyRecord]) { self.phone = phone; self.keys = keys }
+    /// Replaces the desktop's stored grant (§4.4), so it is sent on every update.
+    public var grant: Grant?
+    public init(phone: PhoneRecord, keys: [KeyRecord], grant: Grant? = nil) {
+        self.phone = phone; self.keys = keys; self.grant = grant
+    }
 }
 
 /// §6.3 `silo_fetch` push payload: where to fetch a sign_request that did not

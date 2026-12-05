@@ -12,20 +12,54 @@ public struct RequestSummary: Hashable, Sendable {
     /// The SSH key on this phone matching `request.key`; nil = not on this phone.
     public var keyName: String?
     public var keyPolicy: KeyPolicy?
+    /// The matching key was invalidated by a Face ID / Touch ID change (§4.4).
+    public var keyInvalidated: Bool = false
+    /// Secure Enclave or software key (badge in the approval sheet).
+    public var keyStorage: KeyStorageKind?
     /// Algorithm of the requested key (from its blob).
     public var keyAlgorithm: SSHKeyAlgorithm?
     public var hostName: String?
     public var hostFingerprint: String?
+    /// The name stored at pairing (§4.1): the primary label, never `ctx.desktop`.
     public var desktopName: String
-    public var reportedDesktop: String?
+    /// Fingerprint of the sending desktop's signing key (§5).
+    public var desktopFingerprint: String?
+    /// `ctx.desktop` when it differs from the stored name (warning line only).
+    public var reportedNameMismatch: String?
+    /// Paired within the last 7 days.
+    public var desktopIsNew: Bool = false
     public var reportedProcess: String?
     public var reportedProcessPath: String?
     public var forwarded: Bool
     public var expires: Int64
 }
 
+extension RequestSummary {
+    /// Secondary warning when `ctx.desktop` differs from the stored name (§4.1).
+    public static func reportsItselfAs(_ name: String) -> String {
+        String(localized: "Reports itself as “\(name)”")
+    }
+
+    public static var invalidatedKeyMessage: String {
+        String(localized: "key.invalidated.message",
+               defaultValue: "This key was invalidated by a Face ID change. Create a new key and replace it on your servers.")
+    }
+
+    /// Software keys can't be *decrypted* anymore (their strict wrapping key is gone).
+    public static func invalidatedMessage(storage: KeyStorageKind) -> String {
+        switch storage {
+        case .secureEnclave: invalidatedKeyMessage
+        case .software:
+            String(localized: "key.invalidated.software.message",
+                   defaultValue: "This key was invalidated by a Face ID change and can't be decrypted anymore. Import a backup or create a new key and replace it on your servers.")
+        }
+    }
+}
+
 public enum RequestDescriber {
-    public static func describe(_ p: PendingRequest, keys: [KeyIndexEntry],
+    /// `desktop`: the stored record of the authenticated sender (`env.from`); its
+    /// name and fingerprint are the label (§4.1).
+    public static func describe(_ p: PendingRequest, keys: [KeyIndexEntry], desktop: DesktopRecord? = nil, now: Date = Date(),
                                 knownHosts: [String: String] = KnownHosts.fingerprints) -> RequestSummary {
         let req = p.request
         let key = keys.first { $0.blob == req.key.data }
@@ -36,10 +70,17 @@ public enum RequestDescriber {
         var s = RequestSummary(
             title: "", detail: "", warning: nil, keyName: key?.name, keyPolicy: key?.policy,
             keyAlgorithm: SSHKeyAlgorithm(blob: req.key.data),
-            hostName: nil, hostFingerprint: nil, desktopName: p.desktopName,
-            reportedDesktop: ctx?.desktop, reportedProcess: chain.isEmpty ? nil : chain.joined(separator: " ← "),
+            hostName: nil, hostFingerprint: nil, desktopName: desktop?.name ?? p.desktopName,
+            desktopFingerprint: desktop?.fingerprint, reportedNameMismatch: nil, desktopIsNew: desktop?.isNew(now: now) ?? false,
+            reportedProcess: chain.isEmpty ? nil : chain.joined(separator: " ← "),
             reportedProcessPath: ctx?.process?.path, forwarded: ctx?.sessionBind?.forwarded ?? false,
             expires: req.expires)
+
+        s.keyInvalidated = key?.isInvalidated ?? false
+        if let reported = ctx?.desktop?.trimmingCharacters(in: .whitespacesAndNewlines), !reported.isEmpty, reported != s.desktopName {
+            s.reportedNameMismatch = reported
+        }
+        s.keyStorage = key?.keyStorage
 
         switch DataClassifier.classify(req.data.data) {
         case let .sshsig(sig):
@@ -91,9 +132,15 @@ public enum NotificationText {
     }
 
     public static func body(_ s: RequestSummary) -> String {
-        var body = s.detail
-        if let w = s.warning { body = String(localized: "Warning: \(w)") + "\n" + body }
-        return body
+        var lines: [String] = []
+        var label = s.desktopName
+        if let fp = s.desktopFingerprint { label += " · " + fp }
+        if s.desktopIsNew { label += " · " + String(localized: "New") }
+        lines.append(label)
+        if let r = s.reportedNameMismatch { lines.append(RequestSummary.reportsItselfAs(r)) }
+        if let w = s.warning { lines.append(String(localized: "Warning: \(w)")) }
+        lines.append(s.detail)
+        return lines.joined(separator: "\n")
     }
 
     public static let genericTitle = String(localized: "Silo")

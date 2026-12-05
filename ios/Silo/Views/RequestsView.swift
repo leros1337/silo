@@ -16,8 +16,11 @@ struct RequestsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.title).font(.headline)
                                 Text(s.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                                Text("\(p.desktopName) · key \(s.keyName ?? String(localized: "unknown"))")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                HStack(spacing: 4) {
+                                    Text("\(s.desktopName) · key \(s.keyName ?? String(localized: "unknown"))")
+                                    if s.desktopIsNew { NewBadge() }
+                                }
+                                .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             ExpiryText(expires: p.request.expires, now: now)
@@ -81,6 +84,12 @@ struct ApprovalSheet: View {
                     Section("Key") {
                         if let name = s.keyName {
                             LabeledContent("Key", value: name)
+                            if let storage = s.keyStorage { LabeledContent("Storage") { StorageBadge(storage: storage) } }
+                            if s.keyInvalidated {
+                                Label(RequestSummary.invalidatedMessage(storage: s.keyStorage ?? .secureEnclave),
+                                      systemImage: "exclamationmark.octagon.fill")
+                                    .foregroundStyle(.red)
+                            }
                             if let a = s.keyAlgorithm { LabeledContent("Algorithm", value: a.displayName) }
                             if let p = s.keyPolicy { PolicyLabel(policy: p) }
                         } else {
@@ -88,8 +97,20 @@ struct ApprovalSheet: View {
                         }
                     }
 
+                    Section("Desktop") {
+                        // §4.1: the name stored at pairing + fingerprint; ctx.desktop is never the label.
+                        HStack {
+                            Text(s.desktopName).font(.headline)
+                            if s.desktopIsNew { NewBadge() }
+                        }
+                        if let fp = s.desktopFingerprint { Text(fp).font(.caption.monospaced()).foregroundStyle(.secondary) }
+                        if let reported = s.reportedNameMismatch {
+                            Label(RequestSummary.reportsItselfAs(reported), systemImage: "exclamationmark.triangle")
+                                .font(.footnote).foregroundStyle(.orange)
+                        }
+                    }
+
                     Section("Reported by desktop") {
-                        LabeledContent("Desktop", value: s.reportedDesktop ?? s.desktopName)
                         if let proc = s.reportedProcess { LabeledContent("Process", value: proc) }
                         if let path = s.reportedProcessPath { LabeledContent("Path") { Text(path).font(.caption.monospaced()) } }
                         if s.forwarded { Label("Forwarded agent connection", systemImage: "arrow.triangle.branch").foregroundStyle(.orange) }
@@ -110,9 +131,19 @@ struct ApprovalSheet: View {
                         }
                         .buttonStyle(.bordered)
                         Button { act { await model.approve(request) } } label: {
-                            Label(s.keyPolicy == .biometry ? "Approve with Face ID" : "Approve",
-                                  systemImage: s.keyPolicy == .biometry ? "faceid" : "checkmark")
-                                .frame(maxWidth: .infinity)
+                            Group {
+                                if s.keyInvalidated {
+                                    // Sends the "key invalidated" error so the desktop fails fast.
+                                    Label("Tell desktop", systemImage: "exclamationmark.bubble")
+                                } else {
+                                    switch s.keyPolicy {
+                                    case .userPresence: Label("Approve with Face ID or passcode", systemImage: "faceid")
+                                    case .biometry: Label("Approve with Face ID", systemImage: "faceid")
+                                    default: Label("Approve", systemImage: "checkmark")
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(s.keyName == nil)
@@ -137,5 +168,17 @@ struct ApprovalSheet: View {
             await work()
             working = false
         }
+    }
+}
+
+/// "New" badge for desktops paired in the last 7 days (§4.1).
+struct NewBadge: View {
+    var body: some View {
+        Text("New")
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(.blue.opacity(0.15), in: .capsule)
+            .foregroundStyle(.blue)
+            .accessibilityIdentifier("new-badge")
     }
 }

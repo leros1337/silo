@@ -72,6 +72,18 @@ public struct PendingRequestStore: Sendable {
 
     public func delete(id: String) { try? FileManager.default.removeItem(at: url(for: id)) }
 
+    /// Deletes every stored request from one desktop (unpair, decline).
+    public func deleteAll(desktopID: String) {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        for f in files where f.pathExtension == "json" {
+            if let d = try? Data(contentsOf: f), let r = try? JSONDecoder().decode(PendingRequest.self, from: d), r.desktopID != desktopID {
+                continue
+            }
+            try? fm.removeItem(at: f) // from that desktop, or unreadable
+        }
+    }
+
     /// Unexpired requests, oldest first; expired or unreadable files are removed.
     public func all(now: Int64) throws -> [PendingRequest] {
         let fm = FileManager.default
@@ -112,5 +124,184 @@ extension AppGroupContainer {
     public func removePendingNotice(id: String) {
         let all = (noticeStore.load() ?? []).filter { $0.notice.id != id }
         try? noticeStore.save(all)
+    }
+}
+
+// MARK: pairing confirmation (§5)
+
+extension AppGroupContainer {
+    /// §5: an unconfirmed desktop is removed after 10 minutes without an answer.
+    public static let unconfirmedLifetime: TimeInterval = 600
+
+    public func saveDesktop(_ d: DesktopRecord) throws {
+        var all = desktops.load().filter { $0.id != d.id }
+        all.append(d)
+        try desktops.save(all)
+        // A fresh pairing supersedes a pending pair_revoke to the same desktop.
+        removeTombstone(id: d.id)
+    }
+
+    public func markConfirmed(desktopID: String) {
+        let all = desktops.load().map { d -> DesktopRecord in
+            var d = d
+            if d.id == desktopID { d.confirmed = true }
+            return d
+        }
+        try? desktops.save(all)
+    }
+
+    /// Forgets a desktop and its stored requests (decline, timeout, `pair_revoke` from it).
+    public func removeDesktop(id: String) {
+        try? desktops.save(desktops.load().filter { $0.id != id })
+        pending.deleteAll(desktopID: id)
+    }
+
+    /// Requests stay approvable only while their desktop is paired and confirmed;
+    /// a lookup by id (e.g. from a notification tap) must not bypass that.
+    public func trustedPendingRequest(id: String) -> PendingRequest? {
+        guard let p = try? pending.get(id: id),
+              desktops.load().contains(where: { $0.id == p.desktopID && $0.isConfirmed })
+        else { return nil }
+        return p
+    }
+
+    /// Removes unconfirmed desktops older than 10 minutes; returns them.
+    @discardableResult
+    public func pruneUnconfirmed(now: Date = Date()) -> [DesktopRecord] {
+        let all = desktops.load()
+        let stale = all.filter { !$0.isConfirmed && now.timeIntervalSince($0.pairedAt) > Self.unconfirmedLifetime }
+        if !stale.isEmpty { try? desktops.save(all.filter { d in !stale.contains { $0.id == d.id } }) }
+        return stale
+    }
+
+    /// Pending requests that may be shown as approvable: only from desktops that are
+    /// still paired and confirmed (§4.1). Others are deleted.
+    public func approvableRequests(now: Int64) throws -> [PendingRequest] {
+        let trusted = Set(desktops.load().filter(\.isConfirmed).map(\.id))
+        return try pending.all(now: now).filter { p in
+            if trusted.contains(p.desktopID) { return true }
+            pending.delete(id: p.id)
+            return false
+        }
+    }
+}
+
+public enum PairingOutcome: Equatable, Sendable {
+    /// `200 {"paired":true}` or `pair_ack` paired.
+    case confirmed
+    /// `403` or `pair_ack` declined.
+    case declined
+    /// `408`: not confirmed in time.
+    case timedOut
+    /// Delivered via the relay: the answer comes as a `pair_ack` push.
+    case awaitingAck
+    /// Not delivered / rejected otherwise.
+    case failed
+
+    public var message: String? {
+        switch self {
+        case .declined: String(localized: "pairing.declined", defaultValue: "Pairing was declined on the computer")
+        case .timedOut: String(localized: "pairing.timeout", defaultValue: "Pairing was not confirmed on the computer in time")
+        case .failed: String(localized: "pairing.failed", defaultValue: "Could not reach the desktop over Tailscale or the relay.")
+        case .confirmed, .awaitingAck: nil
+        }
+    }
+}
+
+/// §5 step 6: the phone learns the computer's decision.
+public enum PairingConfirmation {
+    public static func outcome(_ direct: Result<DeliveryOutcome, DeliveryError>) -> PairingOutcome {
+        switch direct {
+        case let .success(o) where o.viaRelay: .awaitingAck
+        case let .success(o) where o.status == 200: .confirmed
+        case .success: .awaitingAck
+        case .failure(.rejected(status: 403)): .declined
+        case .failure(.rejected(status: 408)): .timedOut
+        case .failure: .failed
+        }
+    }
+
+    public static func apply(_ outcome: PairingOutcome, desktopID: String, container: AppGroupContainer) {
+        switch outcome {
+        case .confirmed: container.markConfirmed(desktopID: desktopID)
+        case .declined, .timedOut, .failed: container.removeDesktop(id: desktopID)
+        case .awaitingAck: break
+        }
+    }
+}
+
+// MARK: unpairing (§4.5)
+
+/// What's kept of an unpaired desktop: only enough to deliver `pair_revoke`.
+/// Never used to verify or accept anything from that desktop.
+public struct Tombstone: Codable, Hashable, Sendable {
+    public var id: String
+    public var kem: Data
+    public var sig: Data
+    public var endpoints: [String]
+    public var relay: String?
+    public var unpairedAt: Date
+}
+
+extension AppGroupContainer {
+    var tombstoneStore: JSONFileStore<[Tombstone]> { .init(url: root.appendingPathComponent("tombstones.json")) }
+
+    public var tombstones: [Tombstone] { tombstoneStore.load() ?? [] }
+
+    func saveTombstones(_ t: [Tombstone]) { try? tombstoneStore.save(t) }
+
+    /// "Reset Silo": the old identity can't sign retries, so pending revokes are dropped.
+    public func clearTombstones() { saveTombstones([]) }
+
+    func removeTombstone(id: String) {
+        let t = tombstones
+        if t.contains(where: { $0.id == id }) { saveTombstones(t.filter { $0.id != id }) }
+    }
+
+    /// Phone-initiated unpair: forget the desktop and its requests now, keep a tombstone.
+    @discardableResult
+    public func unpair(desktopID: String, now: Date = Date()) -> Tombstone? {
+        guard let d = desktops.load().first(where: { $0.id == desktopID }) else { return nil }
+        removeDesktop(id: desktopID)
+        let t = Tombstone(id: d.id, kem: d.kem, sig: d.sig, endpoints: d.endpoints, relay: d.relay, unpairedAt: now)
+        saveTombstones(tombstones.filter { $0.id != d.id } + [t])
+        return t
+    }
+}
+
+public enum UnpairText {
+    public static func unpairedByDesktop(_ name: String) -> String {
+        String(localized: "unpair.by_desktop", defaultValue: "\(name) unpaired this iPhone")
+    }
+}
+
+/// Delivers `pair_revoke` for tombstones (§4.5): endpoints then relay; `2xx` or a
+/// final `4xx` (incl. `401`/`404` "already unknown") ends it; transient failures
+/// are retried on later runs, re-sealed with a fresh id and timestamp, for 7 days.
+public enum TombstoneDelivery {
+    public typealias Deliver = @Sendable (Envelope, DeliveryTarget) async throws(DeliveryError) -> DeliveryOutcome
+    public static let lifetime: TimeInterval = 7 * 86_400
+
+    public static func run(identity: any TransportIdentity, container: AppGroupContainer, deliver: Deliver, now: Date = Date()) async {
+        for t in container.tombstones {
+            guard now.timeIntervalSince(t.unpairedAt) <= lifetime else {
+                container.removeTombstone(id: t.id) // give up after 7 days
+                continue
+            }
+            guard let peer = try? Peer(kem: t.kem, sig: t.sig), peer.id == t.id,
+                  let env = try? EnvelopeCrypto.seal(JSONEncoder.silo.encode(PairRevoke()), kind: .pairRevoke, id: DeviceID.random(),
+                                                     from: identity, to: peer, now: Int64(now.timeIntervalSince1970))
+            else { container.removeTombstone(id: t.id); continue }
+            let target = DeliveryTarget(endpoints: t.endpoints.compactMap(URL.init(string:)),
+                                        relay: t.relay.flatMap(URL.init(string:)), desktopID: t.id)
+            do {
+                _ = try await deliver(env, target)
+                container.removeTombstone(id: t.id)
+            } catch .rejected {
+                container.removeTombstone(id: t.id) // 401/404 = already unknown; other 4xx are final too
+            } catch {
+                continue // unreachable / 5xx: retry later
+            }
+        }
     }
 }

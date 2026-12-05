@@ -59,6 +59,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # §6.5 token reclaim: the relay's background push carries silo_claim.nonce.
+        UIBackgroundModes: [remote-notification]
         NSFaceIDUsageDescription: Silo uses Face ID to approve SSH signatures with your Secure Enclave keys.
         NSCameraUsageDescription: Silo uses the camera to scan the pairing QR code shown by silo-agent on your computer.
         # Runtime config read by the app (expanded build settings).

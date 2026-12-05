@@ -65,6 +65,14 @@ struct EnvelopeVectorTests {
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         let file = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
         try Self.check(file)
+        // pair_confirm: new PhoneRecord shape (no apns fields) with a verifying grant.
+        let pairCase = (file["cases"] as! [[String: Any]]).first { $0["name"] as? String == "pair_confirm phone->desktop" }!
+        let pairJSON = Data((pairCase["plaintext"] as! String).utf8)
+        let pairObj = try JSONSerialization.jsonObject(with: pairJSON) as! [String: Any]
+        #expect(Set((pairObj["phone"] as! [String: Any]).keys) == ["id", "name", "kem", "sig"])
+        let pc = try JSONDecoder().decode(PairConfirm.self, from: pairJSON)
+        #expect(pc.secret.data == Data(repeating: 0x5A, count: 32))
+        #expect(pc.grant?.verify(phoneSigningKey: pc.phone.sig.data) == true)
         // The approved sign_response carries a real SSH signature over the ssh.json "sshsig git" data.
         let ssh = try Vectors.json("ssh.json")
         let key = try SSHPublicKey(blob: Base64URL.decode((ssh["key"] as! [String: String])["blob"]!))
@@ -93,11 +101,13 @@ enum SwiftVectorWriter {
 
         let approved = try JSONEncoder.silo.encode(SignResponse.approved(signature: sigBlob))
         let pair = PairConfirm(
-            secret: B64(Data(SHA256.hash(data: Data("silo test vector pair secret".utf8)))),
+            // Deliberately low-entropy ("ZZZZ…") so secret scanners don't flag the vector.
+            secret: B64(Data(repeating: 0x5A, count: 32)),
             phone: PhoneRecord(id: phone.deviceID, name: "Test iPhone",
-                               kem: B64(phone.kemPublicKey), sig: B64(phone.signingPublicKey),
-                               apns: String(repeating: "ab", count: 32), apnsEnv: "development"),
-            keys: [KeyRecord(name: "GitHub", blob: B64(try Base64URL.decode(sshKey["blob"]!)), policy: "biometry")])
+                               kem: B64(phone.kemPublicKey), sig: B64(phone.signingPublicKey)),
+            keys: [KeyRecord(name: "GitHub", blob: B64(try Base64URL.decode(sshKey["blob"]!)), policy: "biometry")],
+            // §6.5 push grant for the desktop, signed by the phone vector identity.
+            grant: try Grant.sign(phone: phone, desktopID: desktop.deviceID, iat: now))
         let pairJSON = try JSONEncoder.silo.encode(pair)
 
         func mk(_ name: String, kind: EnvelopeKind, id: String, pt: Data) throws -> [String: Any] {

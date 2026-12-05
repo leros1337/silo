@@ -1,4 +1,5 @@
 import Foundation
+import SiloProtocol
 import SiloSSH
 
 /// Keyed strings that live in Localizable.xcstrings (the English default value
@@ -18,6 +19,71 @@ enum Strings {
                comment: "Warning on the detail screen of an ML-DSA-87 key")
     }
 
+    static func policyName(_ p: KeyPolicy) -> String {
+        switch p {
+        case .userPresence:
+            String(localized: "policy.user_presence.name", defaultValue: "Face ID or passcode", comment: "Key policy name (default)")
+        case .biometry:
+            String(localized: "policy.biometry.name", defaultValue: "Face ID only, strict", comment: "Key policy name")
+        case .presence:
+            String(localized: "policy.presence.name", defaultValue: "Tap to approve", comment: "Key policy name")
+        }
+    }
+
+    static var strictWarning: String {
+        String(localized: "policy.biometry.warning",
+               defaultValue: "Strict keys are bound to the faces and fingerprints enrolled right now. Adding a fingerprint or an alternate appearance, or resetting Face ID, permanently destroys this key. You'll need to create a new key and replace it on your servers. Keep a backup key.",
+               comment: "Warning shown when the strict Face ID policy is selected")
+    }
+
+    static var userPresenceFooter: String {
+        String(localized: "policy.user_presence.footer",
+               defaultValue: "Every signature needs Face ID or Touch ID, or the device passcode. Keeps working when you change enrolled faces or fingers.",
+               comment: "Footer under the policy picker for Face ID or passcode")
+    }
+
+    static var presenceFooter: String {
+        String(localized: "policy.presence.footer",
+               defaultValue: "The phone must be unlocked and you tap Approve on the notification. No app launch or Face ID per use.",
+               comment: "Footer under the policy picker for Tap to approve")
+    }
+
+    static var backupTip: String {
+        String(localized: "keys.backup.tip",
+               defaultValue: "Keep a second key (or a hardware key) registered on your servers: Secure Enclave keys can't be exported or recovered.",
+               comment: "Dismissible tip in the Keys tab when there is exactly one key")
+    }
+
+    static var invalidatedBadge: String {
+        String(localized: "key.invalidated.badge", defaultValue: "Invalidated", comment: "Badge on an invalidated strict key")
+    }
+
+    /// The user's required warning (verbatim), for creating, importing, exporting and showing software keys.
+    static var softwareWarning: String {
+        String(localized: "software.warning",
+               defaultValue: "Software keys are stored encrypted on this iPhone, not inside the Secure Enclave. They can be exported, and malware on a compromised device (for example a jailbroken iPhone) could extract them. Prefer Secure Enclave keys when your servers accept them.",
+               comment: "Required warning for software keys")
+    }
+
+    static func storageName(_ s: KeyStorageKind) -> String {
+        switch s {
+        case .secureEnclave: String(localized: "storage.secure_enclave", defaultValue: "Secure Enclave", comment: "Storage badge")
+        case .software: String(localized: "storage.software", defaultValue: "Software", comment: "Storage badge")
+        }
+    }
+
+    static var seNotExportable: String {
+        String(localized: "key.se.not_exportable",
+               defaultValue: "Secure Enclave keys can't be exported. The private key never leaves this iPhone.",
+               comment: "Detail view note for Secure Enclave keys")
+    }
+
+    static var exportWithoutPassphraseConfirm: String {
+        String(localized: "export.no_passphrase.confirm",
+               defaultValue: "Export without a passphrase? Anyone who gets the file can use this key.",
+               comment: "Second confirmation before exporting without a passphrase")
+    }
+
     static func algorithmPickerTitle(_ a: SSHKeyAlgorithm) -> String {
         switch a {
         case .ecdsaP256:
@@ -26,6 +92,8 @@ enum Strings {
         case .mldsa87:
             String(localized: "algorithm.mldsa87.picker", defaultValue: "ML-DSA-87 (post-quantum, experimental)",
                    comment: "Algorithm picker option for ML-DSA-87 keys (iOS 26+)")
+        default:
+            a.displayName
         }
     }
 }

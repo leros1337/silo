@@ -1,4 +1,5 @@
 import SiloCore
+import SiloKeys
 import SiloProtocol
 import SwiftUI
 import UIKit
@@ -14,16 +15,27 @@ struct DesktopsView: View {
         NavigationStack {
             List {
                 ForEach(model.desktops) { d in
+                    NavigationLink(value: d.id) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
                             Text(d.name).font(.headline)
+                            if !d.isConfirmed {
+                                Text("Unconfirmed").font(.caption2).foregroundStyle(.orange)
+                            } else if d.isNew() {
+                                NewBadge()
+                            }
+                            if d.grant == nil {
+                                Image(systemName: "bell.slash").foregroundStyle(.secondary)
+                                    .accessibilityLabel("No notifications")
+                            }
                             if let ok = syncResults[d.id] {
                                 Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                     .foregroundStyle(ok ? .green : .orange)
                             }
                         }
-                        Text(d.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        Text(d.fingerprint).font(.caption.monospaced()).foregroundStyle(.secondary)
                         Text(d.endpoints.joined(separator: "\n")).font(.caption2).foregroundStyle(.secondary)
+                    }
                     }
                     .swipeActions {
                         Button("Unpair", role: .destructive) { unpairing = d }
@@ -37,6 +49,7 @@ struct DesktopsView: View {
                 }
             }
             .navigationTitle("Desktops")
+            .navigationDestination(for: String.self) { id in DesktopDetailView(desktopID: id) }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Pair", systemImage: "qrcode.viewfinder") { scanning = true }
@@ -55,7 +68,7 @@ struct DesktopsView: View {
                 Button("Unpair", role: .destructive) { model.unpair(d); unpairing = nil }
                 Button("Cancel", role: .cancel) { unpairing = nil }
             } message: { _ in
-                Text("This phone forgets the desktop. Also remove the phone on the desktop with silo-agent.")
+                Text("This phone forgets the desktop and tells the computer to remove this phone too.")
             }
         }
     }
@@ -114,57 +127,150 @@ struct ScanPairingView: View {
     }
 }
 
+/// §5 pairing on the phone: review (name, OS, fingerprint, warning) → biometric
+/// authorization → `pair_confirm` → "Confirm on your computer" with the SAS until
+/// the computer answers (direct 200/403/408, or a `pair_ack` push).
 struct PairConfirmView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let invite: PairingInvite
-    @State private var error: String?
+
+    enum Stage: Equatable { case review, waiting(sas: String), failed(String) }
+    @State private var stage: Stage = .review
+    @State private var relayWarning: String?
+    @State private var authMode: PairingAuthorization.Mode?
+
+    private var fingerprint: String { PairingCodes.fingerprint(signingPublicKey: invite.sig.data) }
+    /// The stored record while waiting (nil once removed after a decline / timeout).
+    private var record: DesktopRecord? { model.desktops.first { $0.id == invite.id } }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Desktop") {
-                    LabeledContent("Name", value: invite.name)
-                    if let os = invite.os { LabeledContent("OS", value: os) }
-                    LabeledContent("ID") { Text(invite.id).font(.caption.monospaced()) }
+            Group {
+                switch stage {
+                case .review: review
+                case let .waiting(sas): waiting(sas)
+                case let .failed(message): failed(message)
                 }
-                Section("Routes") {
-                    ForEach(invite.endpoints, id: \.self) { Text($0).font(.caption.monospaced()) }
-                    if let relay = invite.relay { LabeledContent("Relay") { Text(relay).font(.caption) } }
-                }
-                Section {
-                    LabeledContent("Keys shared", value: "\(model.keys.count)")
-                    if model.apnsToken.isEmpty {
-                        Text("Push notifications are not registered yet; the desktop cannot reach this phone until it syncs a token.")
-                            .font(.footnote).foregroundStyle(.orange)
-                    }
-                } footer: {
-                    Text("Check that the ID matches what silo-agent prints. Only public keys are sent.")
-                }
-                if let error { Text(error).foregroundStyle(.red) }
             }
-            .navigationTitle("Pair with \(invite.name)?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if model.busy { ProgressView() } else {
-                        Button("Pair") {
-                            Task {
-                                do {
-                                    try await model.pair(invite)
-                                    model.banner = String(localized: "Paired with \(invite.name).")
-                                    dismiss()
-                                } catch DeliveryError.rejected(let status) {
-                                    error = String(localized: "The desktop refused pairing (HTTP \(status)). The code may be used or expired.")
-                                } catch {
-                                    self.error = String(localized: "Could not reach the desktop over Tailscale or the relay.")
-                                }
-                            }
-                        }
-                    }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(stage == .review ? "Cancel" : "Close") { dismiss() }
                 }
             }
+        }
+        .interactiveDismissDisabled(model.busy)
+        .onAppear { authMode = model.pairingAuthMode() }
+        // pair_ack (push) or the direct answer updates the stored record.
+        .onChange(of: record) { _, r in
+            guard case .waiting = stage else { return }
+            if r == nil {
+                // Removed by a declining pair_ack (or the 10-minute cleanup).
+                stage = .failed(PairingOutcome.declined.message ?? "")
+            } else if r?.isConfirmed == true {
+                model.banner = String(localized: "Paired with \(invite.name).")
+                if let relayWarning { model.notice = relayWarning }
+                dismiss()
+            }
+        }
+    }
+
+    private var review: some View {
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(invite.name).font(.title2.bold())
+                    if let os = invite.os { Text(os).foregroundStyle(.secondary) }
+                    Text("Fingerprint").font(.caption).foregroundStyle(.secondary)
+                    Text(fingerprint).font(.title3.monospaced().bold()).textSelection(.enabled)
+                        .accessibilityIdentifier("pair-fingerprint")
+                }
+                .padding(.vertical, 4)
+                Label("Only pair computers you own. Check that this fingerprint matches the one shown by `silo-agent pair`.",
+                      systemImage: "exclamationmark.shield")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
+            Section("Routes") {
+                ForEach(invite.endpoints, id: \.self) { Text($0).font(.caption.monospaced()) }
+                if let relay = invite.relay { LabeledContent("Relay") { Text(relay).font(.caption) } }
+                if invite.relay == nil {
+                    Text("This desktop has no relay; requests arrive only while Silo is open.").font(.footnote).foregroundStyle(.orange)
+                }
+            }
+            Section {
+                LabeledContent("Keys shared", value: "\(model.keys.count)")
+                if let w = authMode?.warning {
+                    Label(w, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                }
+                if authMode == nil {
+                    Text("Face ID is locked. Unlock it with your passcode in Settings, then try again.").font(.footnote).foregroundStyle(.red)
+                }
+            } footer: {
+                Text("Only public keys are sent. You will confirm a 6-digit code on the computer.")
+            }
+            Section {
+                Button {
+                    Task { await pair() }
+                } label: {
+                    Label(authMode == .biometrics ? "Pair with Face ID" : "Pair", systemImage: "faceid").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.busy || authMode == nil)
+            }
+        }
+        .navigationTitle("Pair with \(invite.name)?")
+    }
+
+    private func waiting(_ sas: String) -> some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Text("Confirm on your computer").font(.title2.bold())
+            Text(PairingCodes.formatSAS(sas))
+                .font(.system(size: 64, weight: .bold, design: .monospaced))
+                .accessibilityIdentifier("pair-sas")
+            Text("Answer y in silo-agent if it shows the same code.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+            VStack(spacing: 4) {
+                Text(invite.name).font(.headline)
+                Text(fingerprint).font(.callout.monospaced()).foregroundStyle(.secondary)
+            }
+            ProgressView("Waiting for the computer…")
+            Spacer()
+        }
+        .padding()
+        .navigationTitle("Pairing")
+    }
+
+    private func failed(_ message: String) -> some View {
+        ContentUnavailableView {
+            Label("Not paired", systemImage: "xmark.octagon")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Close") { dismiss() }
+        }
+    }
+
+    private func pair() async {
+        // Biometric authorization first; cancel / failure aborts with nothing sent.
+        do {
+            try await model.authorizePairing(desktopName: invite.name)
+        } catch {
+            return
+        }
+        guard let sas = model.pairingSAS(invite) else { return }
+        stage = .waiting(sas: sas)
+        let result = await model.pair(invite)
+        relayWarning = result.relayWarning.flatMap { $0 == .noRelay ? nil : $0.message }
+        switch result.outcome {
+        case .confirmed:
+            model.banner = String(localized: "Paired with \(invite.name).")
+            if let relayWarning { model.notice = relayWarning }
+            dismiss()
+        case .awaitingAck:
+            break // keep showing the SAS until the pair_ack push arrives (or 10 min cleanup)
+        case .declined, .timedOut, .failed:
+            stage = .failed(result.outcome.message ?? "")
         }
     }
 }

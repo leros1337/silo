@@ -225,14 +225,14 @@ struct ResponderTests {
         #expect(resp == .denied)
 
         // reply.endpoints win over the stored endpoints; relay:false disables the relay.
-        let t = try responder.target(for: pending, relayOverride: nil)
+        let t = try responder.target(for: pending)
         #expect(t.endpoints.map(\.absoluteString) == ["http://100.1.1.1:7465"])
         #expect(t.relay == nil)
         // Without a reply block: stored endpoints + stored relay (or the override).
         var p2 = pending; p2.request.reply = nil
-        let t2 = try responder.target(for: p2, relayOverride: URL(string: "https://mine.example"))
+        let t2 = try responder.target(for: p2)
         #expect(t2.endpoints.map(\.absoluteString) == ["http://100.101.102.103:7465"])
-        #expect(t2.relay?.absoluteString == "https://mine.example")
+        #expect(t2.relay?.absoluteString == "https://relay.example.dev")
     }
 
     @Test func pairConfirmOpensOnDesktop() throws {
@@ -243,13 +243,14 @@ struct ResponderTests {
                                    kem: B64(f.desktop.kemPublicKey), sig: B64(f.desktop.signingPublicKey),
                                    endpoints: ["http://100.1.1.1:7465"], relay: "https://relay.example.dev",
                                    secret: B64(secret), exp: f.now + 300)
-        let phoneRec = PhoneInfo(name: "Lain's iPhone", apnsToken: "abcd", apnsEnv: "development").record(for: f.phone)
-        let env = try Pairing.confirmEnvelope(invite: invite, identity: f.phone, phone: phoneRec, keys: [key.record], now: f.now)
+        let phoneRec = PhoneInfo(name: "Lain's iPhone").record(for: f.phone)
+        let grant = try Grant.sign(phone: f.phone, desktopID: f.desktop.deviceID, iat: f.now)
+        let env = try Pairing.confirmEnvelope(invite: invite, identity: f.phone, phone: phoneRec, keys: [key.record], grant: grant, now: f.now)
         #expect(env.kind == .pairConfirm && env.from == f.phone.deviceID)
         let pc = try JSONDecoder().decode(PairConfirm.self, from: EnvelopeCrypto.open(env, as: f.desktop, from: f.phone.peer, now: f.now + 500, replay: nil))
         #expect(pc.secret.data == secret)
         #expect(pc.phone.id == f.phone.deviceID && pc.phone.id == DeviceID.from(signingPublicKey: pc.phone.sig.data))
-        #expect(pc.phone.apns == "abcd" && pc.phone.apnsEnv == "development")
+        #expect(pc.grant == grant && pc.grant!.verify(phoneSigningKey: f.phone.signingPublicKey))
         #expect(pc.keys == [key.record])
 
         let rec = DesktopRecord(invite: invite, pairedAt: Date())

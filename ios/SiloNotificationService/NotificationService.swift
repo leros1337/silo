@@ -50,11 +50,11 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             let now = Int64(Date().timeIntervalSince1970)
             // Left for the app in case the fetch does not finish in time.
             try? container.savePendingNotice(notice, now: now)
-            let relayOverride = Self.relayOverride(group: group)
             Task {
                 do {
                     let client = DeliveryClient()
-                    let pending = try await processor.process(notice: notice, relayOverride: relayOverride) { n, t in
+                    // Relay URL from the paired-desktop record (incl. a user override), never from the notice.
+                    let pending = try await processor.process(notice: notice) { n, t in
                         try await client.fetch(n, from: t)
                     }
                     container.removePendingNotice(id: notice.id)
@@ -69,8 +69,16 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         }
 
         do {
-            let pending = try processor.process(userInfo: userInfo)
-            finish(Self.describe(pending, container: container))
+            switch try processor.handle(userInfo: userInfo) {
+            case let .request(pending):
+                finish(Self.describe(pending, container: container))
+            case let .pairing(d, status):
+                // §5 step 6: the computer's decision (already applied to the stored desktop).
+                finishPairing(name: d.name, paired: status == .paired)
+            case let .revoked(d):
+                // §4.5: removed; the relay grant revocation is queued for the app.
+                finishText(UnpairText.unpairedByDesktop(d.name))
+            }
         } catch {
             log.notice("request not shown: \(String(describing: error), privacy: .public)")
             finish(nil)
@@ -87,7 +95,24 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     }
 
     private static func describe(_ p: PendingRequest, container: AppGroupContainer) -> Described {
-        Described(summary: RequestDescriber.describe(p, keys: container.keyIndex.load()), requestID: p.id)
+        let desktop = container.desktops.load().first { $0.id == p.desktopID }
+        return Described(summary: RequestDescriber.describe(p, keys: container.keyIndex.load(), desktop: desktop), requestID: p.id)
+    }
+
+    private func finishPairing(name: String, paired: Bool) {
+        finishText(paired ? String(localized: "Paired with \(name).") : (PairingOutcome.declined.message ?? ""))
+    }
+
+    private func finishText(_ body: String) {
+        let (handler, content): (((UNNotificationContent) -> Void)?, UNMutableNotificationContent?) = lock.withLock {
+            defer { contentHandler = nil; self.content = nil }
+            return (contentHandler, self.content)
+        }
+        guard let handler, let content else { return }
+        content.title = NotificationText.genericTitle
+        content.body = body
+        content.interruptionLevel = .active
+        handler(content)
     }
 
     /// Delivers the content once; nil = generic text.
@@ -100,7 +125,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         if let d = described {
             content.title = NotificationText.title(d.summary)
             content.body = NotificationText.body(d.summary)
-            content.categoryIdentifier = SiloNotification.category(for: d.summary.keyPolicy)
+            content.categoryIdentifier = SiloNotification.category(for: d.summary)
             content.userInfo[SiloNotification.requestIDKey] = d.requestID
             content.relevanceScore = 1
         }
@@ -115,9 +140,4 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         return IncomingRequestProcessor(identity: identity, container: container)
     }
 
-    private static func relayOverride(group: String?) -> URL? {
-        let defaults = group.flatMap(UserDefaults.init(suiteName:)) ?? .standard
-        guard let s = defaults.string(forKey: "relayOverride"), let u = URL(string: s), u.scheme == "https", u.host != nil else { return nil }
-        return u
-    }
 }

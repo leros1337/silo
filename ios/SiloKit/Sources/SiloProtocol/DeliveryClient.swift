@@ -15,7 +15,9 @@ public struct DeliveryTarget: Hashable, Sendable {
 public struct DeliveryOutcome: Hashable, Sendable {
     public var url: URL
     public var status: Int
-    public init(url: URL, status: Int) { self.url = url; self.status = status }
+    /// Delivered to the relay (`202`), not to the desktop itself.
+    public var viaRelay: Bool
+    public init(url: URL, status: Int, viaRelay: Bool = false) { self.url = url; self.status = status; self.viaRelay = viaRelay }
 }
 
 public enum DeliveryError: Error, Equatable, Sendable {
@@ -51,13 +53,21 @@ public struct DeliveryClient: Sendable {
         }
     }
 
+    /// §5 step 6: the inbox holds a `pair_confirm` open until the user decides (≤ 125 s).
+    public static let pairingTimeout: TimeInterval = 125
+
     public func deliver(_ envelope: Envelope, to target: DeliveryTarget) async throws(DeliveryError) -> DeliveryOutcome {
+        try await deliver(envelope, to: target, endpointTimeout: Self.endpointTimeout)
+    }
+
+    /// `endpointTimeout`: 2 s normally; `pairingTimeout` for the long-polled `pair_confirm`.
+    public func deliver(_ envelope: Envelope, to target: DeliveryTarget, endpointTimeout: TimeInterval) async throws(DeliveryError) -> DeliveryOutcome {
         let body: Data
         do { body = try JSONEncoder.silo.encode(envelope) } catch { throw .unreachable }
 
         for endpoint in target.endpoints {
             let url = Self.appending(["v1", "inbox"], to: endpoint)
-            switch await post(body, to: url, timeout: Self.endpointTimeout) {
+            switch await post(body, to: url, timeout: endpointTimeout) {
             case let status? where (200 ..< 300).contains(status): return DeliveryOutcome(url: url, status: status)
             case let status? where (400 ..< 500).contains(status): throw .rejected(status: status)
             default: continue
@@ -66,12 +76,41 @@ public struct DeliveryClient: Sendable {
         if let relay = target.relay {
             let url = Self.appending(["v1", "relay", target.desktopID], to: relay)
             switch await post(body, to: url, timeout: Self.relayTimeout) {
-            case let status? where (200 ..< 300).contains(status): return DeliveryOutcome(url: url, status: status)
+            case let status? where (200 ..< 300).contains(status): return DeliveryOutcome(url: url, status: status, viaRelay: true)
             case let status? where (400 ..< 500).contains(status): throw .rejected(status: status)
             default: break
             }
         }
         throw .unreachable
+    }
+
+    /// §5 `pair_confirm`: each endpoint is first probed with `GET /v1/health`
+    /// (2 s) and must answer 200 with `id` == the desktop id from the QR; only
+    /// then does it get the long-polled POST (≤ 125 s, held open until the user
+    /// decides on the computer). Dead or mismatching endpoints are skipped at
+    /// once, so the relay fallback starts within ~2 s per dead endpoint.
+    public func deliverPairConfirm(_ envelope: Envelope, to target: DeliveryTarget) async throws(DeliveryError) -> DeliveryOutcome {
+        for endpoint in target.endpoints where await isHealthy(endpoint, desktopID: target.desktopID) {
+            // Deliver to this endpoint alone so a 5xx / transport error moves on to the next one.
+            let single = DeliveryTarget(endpoints: [endpoint], relay: nil, desktopID: target.desktopID)
+            do {
+                return try await deliver(envelope, to: single, endpointTimeout: Self.pairingTimeout)
+            } catch .rejected(let status) {
+                throw .rejected(status: status)
+            } catch {
+                continue
+            }
+        }
+        return try await deliver(envelope, to: DeliveryTarget(endpoints: [], relay: target.relay, desktopID: target.desktopID))
+    }
+
+    /// `GET {endpoint}/v1/health` → 200 `{"ok":true,"id":"<desktop id>"}`.
+    func isHealthy(_ endpoint: URL, desktopID: String) async -> Bool {
+        struct Health: Decodable { var id: String }
+        guard case let .some((status, body)) = await get(Self.appending(["v1", "health"], to: endpoint), timeout: Self.endpointTimeout),
+              status == 200, let h = try? JSONDecoder().decode(Health.self, from: body)
+        else { return false }
+        return h.id == desktopID
     }
 
     /// §6.3 fetch path: `GET {endpoint}/v1/outbox/{id}` for each endpoint (2 s

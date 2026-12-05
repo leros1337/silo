@@ -6,8 +6,9 @@ import UserNotifications
 /// the key's policy:
 /// - presence: "Approve" is `.authenticationRequired` (device must be unlocked)
 ///   and signs in the background, no app launch.
-/// - biometry: "Approve" is `.authenticationRequired + .foreground` — it opens
-///   the app, which shows the approval sheet and asks for Face ID.
+/// - user_presence and biometry: "Approve" is `.authenticationRequired + .foreground`:
+///   it opens the app, which asks for Face ID (or the passcode for user_presence).
+///   Only presence keys are approvable without opening the app (§4.4).
 /// - unknown: request for a key this phone does not have; only "Deny".
 public enum SiloNotification {
     public static let categoryPresence = "SILO_SIGN_PRESENCE"
@@ -22,9 +23,14 @@ public enum SiloNotification {
     public static func category(for policy: KeyPolicy?) -> String {
         switch policy {
         case .presence: categoryPresence
-        case .biometry: categoryBiometry
+        case .userPresence, .biometry: categoryBiometry
         case nil: categoryUnknown
         }
+    }
+
+    /// Category for a described request: invalidated or unknown keys only get "Deny".
+    public static func category(for summary: RequestSummary) -> String {
+        summary.keyInvalidated ? categoryUnknown : category(for: summary.keyPolicy)
     }
 
     public static var categories: Set<UNNotificationCategory> {

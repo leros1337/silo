@@ -30,14 +30,31 @@ struct MessagesTests {
         #expect(try obj(.error("nope")) == ["status": "error", "error": "nope"])
     }
 
-    @Test func phoneRecordSnakeCase() throws {
-        let rec = PhoneRecord(id: "i", name: "n", kem: B64(Data([1])), sig: B64(Data([2])), apns: "ab", apnsEnv: "production")
+    /// §3.4 / §4.3: desktops never learn the APNs token.
+    @Test func phoneRecordHasNoAPNsFields() throws {
+        let rec = PhoneRecord(id: "i", name: "n", kem: B64(Data([1])), sig: B64(Data([2])))
         let o = try JSONSerialization.jsonObject(with: JSONEncoder.silo.encode(PhoneUpdate(phone: rec, keys: []))) as! [String: Any]
         let phone = o["phone"] as! [String: String]
-        #expect(phone["apns_env"] == "production")
+        #expect(Set(phone.keys) == ["id", "name", "kem", "sig"])
         #expect(phone["kem"] == "AQ")
         #expect(o["keys"] as? [Any] != nil)
         #expect(o["secret"] == nil)
+        #expect(o["grant"] == nil, "absent grant is omitted")
+        // Old records with apns fields still decode.
+        let old = #"{"id":"i","name":"n","kem":"AQ","sig":"Ag","apns":"ab","apns_env":"development"}"#
+        #expect(try JSONDecoder().decode(PhoneRecord.self, from: Data(old.utf8)) == rec)
+    }
+
+    @Test func grantTravelsInPairConfirmAndUpdate() throws {
+        let rec = PhoneRecord(id: "i", name: "n", kem: B64(Data([1])), sig: B64(Data([2])))
+        let g = Grant(phone: "i", desktop: "d", iat: 5, sig: B64(Data(repeating: 1, count: 64)))
+        let pc = PairConfirm(secret: B64(Data(count: 32)), phone: rec, keys: [], grant: g)
+        let o = try JSONSerialization.jsonObject(with: JSONEncoder.silo.encode(pc)) as! [String: Any]
+        let go = o["grant"] as! [String: Any]
+        #expect(go["desktop"] as? String == "d" && go["iat"] as? Int == 5 && go["v"] as? Int == 1)
+        #expect(try JSONDecoder().decode(PairConfirm.self, from: JSONEncoder.silo.encode(pc)) == pc)
+        let pu = PhoneUpdate(phone: rec, keys: [], grant: g)
+        #expect(try JSONDecoder().decode(PhoneUpdate.self, from: JSONEncoder.silo.encode(pu)).grant == g)
     }
 }
 

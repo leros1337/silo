@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @State private var confirmReset = false
 
     var body: some View {
         @Bindable var model = model
@@ -20,23 +21,22 @@ struct SettingsView: View {
                     Text("For Face ID keys: after one successful Face ID, approve further requests without scanning again for this long, while the app stays running.")
                 }
 
-                Section {
-                    TextField("https://silo-relay.example.workers.dev", text: $model.relayOverride)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    if !model.relayOverride.isEmpty, model.relayOverrideURL == nil {
-                        Text("Must be an https:// URL.").font(.footnote).foregroundStyle(.red)
-                    }
-                } header: {
-                    Text("Relay URL override")
-                } footer: {
-                    Text("Leave empty to use the relay each desktop announced when pairing.")
-                }
-
                 Section("This iPhone") {
                     TextField("Name shown on desktops", text: $model.phoneName)
+                    LabeledContent("Fingerprint") { Text(model.phoneFingerprint).font(.callout.monospaced()).textSelection(.enabled) }
+                    if model.pendingUnpairs > 0 {
+                        LabeledContent("Unpair pending delivery", value: "\(model.pendingUnpairs)")
+                    }
                     LabeledContent("Device ID") { Text(model.deviceID).font(.caption.monospaced()).textSelection(.enabled) }
                     LabeledContent("Push", value: model.apnsToken.isEmpty ? String(localized: "Not registered") : String(localized: "Registered"))
                     LabeledContent("Keys", value: model.usesSoftwareKeys ? String(localized: "Software (simulator)") : String(localized: "Secure Enclave"))
+                }
+
+                Section {
+                    Button("Reset Silo", role: .destructive) { confirmReset = true }
+                        .disabled(model.busy)
+                } footer: {
+                    Text("Unregisters this iPhone from every relay, forgets all paired desktops and creates a new device identity. SSH keys are kept.")
                 }
 
                 Section("About") {
@@ -45,6 +45,11 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .confirmationDialog("Reset Silo?", isPresented: $confirmReset, titleVisibility: .visible) {
+                Button("Reset Silo", role: .destructive) { Task { await model.resetSilo() } }
+            } message: {
+                Text("All desktops must be paired again. Relays stop sending notifications to this iPhone. SSH keys stay on the phone.")
+            }
         }
     }
 }
