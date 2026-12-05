@@ -1,0 +1,242 @@
+package e2e
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/leros1337/silo/agent/internal/config"
+	"github.com/leros1337/silo/agent/internal/fakerelay"
+	"github.com/leros1337/silo/agent/internal/msg"
+	"github.com/leros1337/silo/agent/internal/proto"
+	"github.com/leros1337/silo/agent/internal/sshwire"
+	"github.com/leros1337/silo/agent/internal/testphone"
+)
+
+// relayed runs the production push path: the daemon's own pusher talks to a
+// fake relay; inline pushes and fetch pushes are handed to the test phone.
+type relayed struct {
+	*env
+	fr *fakerelay.Relay
+
+	mu        sync.Mutex
+	inline    int
+	fetches   int
+	fetchedAt []string // where each fetched envelope came from
+}
+
+func startRelayed(t *testing.T, mods ...func(*config.Config)) *relayed {
+	t.Helper()
+	r := &relayed{fr: fakerelay.New(fakerelay.Options{})}
+	answer := func(resp *proto.Envelope, req msg.SignRequest, from string) {
+		if resp == nil {
+			return
+		}
+		d := r.phone.Desktop(from)
+		if _, code, err := testphone.Deliver(context.Background(), req.Reply.Endpoints, d.Relay, d.ID, req.Reply.Relay, resp); err != nil || code != http.StatusAccepted {
+			t.Errorf("deliver: %d %v", code, err)
+		}
+	}
+	r.fr.OnPush = func(_, _ string, envl *proto.Envelope) error {
+		r.mu.Lock()
+		r.inline++
+		r.mu.Unlock()
+		go func() {
+			resp, req, err := r.phone.HandleSignRequest(envl)
+			if err != nil {
+				t.Errorf("phone: %v", err)
+				return
+			}
+			answer(resp, req, envl.From)
+		}()
+		return nil
+	}
+	r.fr.OnFetch = func(_, _ string, f msg.Fetch) error {
+		r.mu.Lock()
+		r.fetches++
+		r.mu.Unlock()
+		go func() {
+			resp, req, via, err := r.phone.HandleFetch(context.Background(), f)
+			if err != nil {
+				t.Errorf("phone fetch: %v", err)
+				return
+			}
+			r.mu.Lock()
+			r.fetchedAt = append(r.fetchedAt, via)
+			r.mu.Unlock()
+			answer(resp, req, f.From)
+		}()
+		return nil
+	}
+	srv := httptest.NewServer(r.fr)
+	t.Cleanup(srv.Close)
+	r.env = start(t, 10*time.Second, nil, srv.URL, mods...)
+	r.fr.AddDesktop(r.d.Identity().Peer())
+	return r
+}
+
+func (r *relayed) connected(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := r.fr.WaitConnected(ctx, r.d.Identity().ID()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (r *relayed) counts() (int, int, []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.inline, r.fetches, append([]string(nil), r.fetchedAt...)
+}
+
+func mldsaPub(t *testing.T, k *testphone.Key) ssh.PublicKey {
+	t.Helper()
+	pub, err := ssh.ParsePublicKey(k.Blob())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}
+
+func TestMLDSASignViaOutboxFetch(t *testing.T) {
+	r := startRelayed(t)
+	k, err := r.phone.AddMLDSAKey("PQ", msg.PolicyBiometry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.pair()
+	r.connected(t)
+	c, closeFn := r.client()
+	defer closeFn()
+
+	keys, err := c.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys[1].Format != sshwire.MLDSA87Algorithm || keys[1].Comment != "PQ (silo: Test iPhone)" {
+		t.Fatalf("keys %+v", keys)
+	}
+	pub := mldsaPub(t, k)
+	// A userauth request with the 2.6 KB key inside: far over the APNs limit.
+	data := sshwire.UserAuthData(make([]byte, 32), "git", false, k.Blob(), nil)
+	sig, err := c.Sign(pub, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pub.Verify(data, sig); err != nil {
+		t.Fatalf("x/crypto verify: %v", err)
+	}
+	inline, fetches, at := r.counts()
+	if inline != 0 || fetches != 1 || len(at) != 1 || at[0] != r.inbox {
+		t.Fatalf("inline=%d fetches=%d via=%v (want the outbox at %s)", inline, fetches, at, r.inbox)
+	}
+	// The outbox entry is gone with the request.
+	if r.d.Pending() != 0 {
+		t.Fatal("pending left")
+	}
+}
+
+func TestMLDSASignViaRelayStashWhenEndpointsUnreachable(t *testing.T) {
+	r := startRelayed(t, func(c *config.Config) { c.Endpoints = []string{"http://127.0.0.1:1"} })
+	k, _ := r.phone.AddMLDSAKey("PQ", msg.PolicyPresence)
+	r.pairVia([]string{r.inbox}) // pair directly, then advertise an endpoint that does not answer
+	r.connected(t)
+	c, closeFn := r.client()
+	defer closeFn()
+	pub := mldsaPub(t, k)
+	data := sshwire.UserAuthData(make([]byte, 32), "git", true, k.Blob(), r.phone.KeyBlob())
+	sig, err := c.Sign(pub, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pub.Verify(data, sig); err != nil {
+		t.Fatal(err)
+	}
+	_, fetches, at := r.counts()
+	if fetches != 1 || len(at) != 1 || !strings.Contains(at[0], "/stash/") {
+		t.Fatalf("fetches=%d via=%v (want the relay stash)", fetches, at)
+	}
+}
+
+func TestP256StillUsesInlinePush(t *testing.T) {
+	r := startRelayed(t)
+	if _, err := r.phone.AddMLDSAKey("PQ", msg.PolicyBiometry); err != nil {
+		t.Fatal(err)
+	}
+	r.pair()
+	r.connected(t)
+	c, closeFn := r.client()
+	defer closeFn()
+	data := sshwire.UserAuthData(make([]byte, 32), "git", false, r.phone.KeyBlob(), nil)
+	sig, err := c.Sign(r.pub(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.pub().Verify(data, sig); err != nil {
+		t.Fatal(err)
+	}
+	if inline, fetches, _ := r.counts(); inline != 1 || fetches != 0 {
+		t.Fatalf("inline=%d fetches=%d", inline, fetches)
+	}
+}
+
+func TestForgedMLDSASignatureRejected(t *testing.T) {
+	r := startRelayed(t)
+	k, _ := r.phone.AddMLDSAKey("PQ", msg.PolicyBiometry)
+	r.pair()
+	r.connected(t)
+	r.phone.Decide = func(msg.SignRequest) testphone.Decision { return testphone.BadSignature }
+	c, closeFn := r.client()
+	defer closeFn()
+	if _, err := c.Sign(mldsaPub(t, k), []byte("SSHSIG-ish data")); err == nil {
+		t.Fatal("forged ML-DSA signature accepted")
+	}
+	if _, fetches, _ := r.counts(); fetches != 1 {
+		t.Fatalf("fetches=%d", fetches)
+	}
+}
+
+// TestSSHKeygenMLDSA runs ssh-keygen -Y sign/verify with an ML-DSA-87 key
+// once the local OpenSSH supports ssh-mldsa-87. OpenSSH 10.5 does not (it
+// only ships ssh-mldsa44-ed25519@openssh.com), so this skips today.
+func TestSSHKeygenMLDSA(t *testing.T) {
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("ssh-keygen not on PATH")
+	}
+	if out, err := exec.Command("ssh", "-Q", "key").Output(); err != nil || !strings.Contains(string(out), sshwire.MLDSA87Algorithm+"\n") {
+		t.Skip("local OpenSSH does not support ssh-mldsa-87")
+	}
+	r := startRelayed(t)
+	k, _ := r.phone.AddMLDSAKey("PQ", msg.PolicyPresence)
+	r.pair()
+	r.connected(t)
+	dir := shortTempDir(t)
+	pubLine := string(ssh.MarshalAuthorizedKey(mldsaPub(t, k)))
+	pubFile, msgFile, signers := filepath.Join(dir, "pq.pub"), filepath.Join(dir, "m.txt"), filepath.Join(dir, "allowed")
+	_ = os.WriteFile(pubFile, []byte(pubLine), 0o600)
+	_ = os.WriteFile(msgFile, []byte("post-quantum commit\n"), 0o600)
+	_ = os.WriteFile(signers, []byte(`dev@example.com namespaces="git" `+pubLine), 0o600)
+	sign := exec.Command(keygen, "-Y", "sign", "-n", "git", "-f", pubFile, msgFile)
+	sign.Env = append(os.Environ(), "SSH_AUTH_SOCK="+r.sock)
+	if out, err := sign.CombinedOutput(); err != nil {
+		t.Fatalf("sign: %v\n%s", err, out)
+	}
+	in, _ := os.Open(msgFile)
+	defer in.Close()
+	verify := exec.Command(keygen, "-Y", "verify", "-f", signers, "-I", "dev@example.com", "-n", "git", "-s", msgFile+".sig")
+	verify.Stdin = in
+	if out, err := verify.CombinedOutput(); err != nil {
+		t.Fatalf("verify: %v\n%s", err, out)
+	}
+}

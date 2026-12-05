@@ -1,0 +1,11 @@
+[Unit]
+Description=Silo SSH agent (keys in your iPhone's Secure Enclave)
+
+[Service]
+Type=simple
+ExecStart="/home/lain/my bin/silo-agent" "--home" "/home/lain/100%%\"silo\"" "run"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
