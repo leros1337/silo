@@ -45,9 +45,11 @@ vuln: ## Known-vulnerability check of Go code and stdlib (govulncheck, all Go mo
 audit: scan vuln ## Secret scan + vulnerability check
 
 .PHONY: scan
-scan: ## Secret scan (gitleaks + trufflehog)
+scan: ## Secret scan of working tree and git history (gitleaks + trufflehog)
 	gitleaks dir . --config .gitleaks.toml --no-banner
+	gitleaks git . --config .gitleaks.toml --no-banner
 	trufflehog filesystem . --exclude-paths=.trufflehogignore --no-update --fail
+	trufflehog git file://. --exclude-paths=.trufflehogignore --no-update --fail
 
 # ---------- shared protocol module (Go) ----------
 
