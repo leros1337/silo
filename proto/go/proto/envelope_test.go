@@ -177,3 +177,30 @@ func flipLast(b []byte) []byte {
 	c[len(c)-1] ^= 0x01
 	return c
 }
+
+func TestPairAckKind(t *testing.T) {
+	desktop, phone := mustIdentity(t), mustIdentity(t)
+	now := time.Unix(1764800000, 0)
+	env, err := Seal(desktop, phone.Peer(), KindPairAck, "a", now, []byte(`{"status":"paired"}`))
+	if err != nil || KindPairAck != "pair_ack" {
+		t.Fatalf("seal pair_ack: %v", err)
+	}
+	if _, err := Open(phone, desktop.Peer(), env, now.Add(120*time.Second)); err != nil {
+		t.Fatalf("within 120 s: %v", err)
+	}
+	if _, err := Open(phone, desktop.Peer(), env, now.Add(121*time.Second)); !errors.Is(err, ErrExpired) {
+		t.Fatalf("pair_ack window must be 120 s: %v", err)
+	}
+}
+
+func TestPairRevokeKind(t *testing.T) {
+	a, b := mustIdentity(t), mustIdentity(t)
+	now := time.Unix(1764800000, 0)
+	env, err := Seal(a, b.Peer(), KindPairRevoke, "r", now, []byte(`{"reason":"unpaired"}`))
+	if err != nil || KindPairRevoke != "pair_revoke" {
+		t.Fatalf("seal: %v", err)
+	}
+	if _, err := Open(b, a.Peer(), env, now.Add(121*time.Second)); !errors.Is(err, ErrExpired) {
+		t.Fatalf("pair_revoke window must be 120 s: %v", err)
+	}
+}

@@ -26,11 +26,15 @@ const (
 	KindSignResponse Kind = "sign_response"
 	KindPairConfirm  Kind = "pair_confirm"
 	KindPhoneUpdate  Kind = "phone_update"
+	// KindPairAck tells the phone the pairing outcome (desktop -> phone, §5).
+	KindPairAck Kind = "pair_ack"
+	// KindPairRevoke ends a pairing, either direction (§4.5).
+	KindPairRevoke Kind = "pair_revoke"
 )
 
 func (k Kind) valid() bool {
 	switch k {
-	case KindSignRequest, KindSignResponse, KindPairConfirm, KindPhoneUpdate:
+	case KindSignRequest, KindSignResponse, KindPairConfirm, KindPhoneUpdate, KindPairAck, KindPairRevoke:
 		return true
 	}
 	return false
@@ -321,4 +325,14 @@ func Open(me *Identity, from *Peer, env *Envelope, now time.Time) ([]byte, error
 		return nil, err
 	}
 	return Decrypt(me, env)
+}
+
+// VerifyRawX963 verifies a raw r||s ECDSA P-256 / SHA-256 signature with an
+// uncompressed (x963) public key. It returns false for malformed keys.
+func VerifyRawX963(sigPubX963, msg, sig []byte) bool {
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), sigPubX963)
+	if err != nil {
+		return false
+	}
+	return VerifyRaw(pub, msg, sig)
 }

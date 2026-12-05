@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"net/url"
 
-	"github.com/leros1337/silo/agent/internal/proto"
+	"github.com/leros1337/silo/proto/go/proto"
 )
 
 // Sign response statuses (§4.2).
@@ -20,9 +20,24 @@ const (
 
 // Key policies (§4.4).
 const (
+	// PolicyUserPresence: Face ID / Touch ID with device-passcode fallback;
+	// survives biometric enrolment changes (default).
+	PolicyUserPresence = "user_presence"
+	// PolicyBiometry: Face ID / Touch ID only, bound to the enrolled set at
+	// creation; any enrolment change invalidates the key (strict).
 	PolicyBiometry = "biometry"
+	// PolicyPresence: device unlocked + tap Approve; no user authentication.
 	PolicyPresence = "presence"
 )
+
+// ValidPolicy reports whether p is a known key policy.
+func ValidPolicy(p string) bool {
+	switch p {
+	case PolicyUserPresence, PolicyBiometry, PolicyPresence:
+		return true
+	}
+	return false
+}
 
 // SignRequest is the §4.1 payload (desktop → phone).
 type SignRequest struct {
@@ -83,12 +98,10 @@ type Fetch struct {
 
 // PhoneInfo describes a phone in pair_confirm / phone_update.
 type PhoneInfo struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name"`
-	KEM     proto.B64 `json:"kem"`
-	Sig     proto.B64 `json:"sig"`
-	APNs    string    `json:"apns,omitempty"`
-	APNsEnv string    `json:"apns_env"`
+	ID   string    `json:"id"`
+	Name string    `json:"name"`
+	KEM  proto.B64 `json:"kem"`
+	Sig  proto.B64 `json:"sig"`
 }
 
 // KeyInfo is one SSH key held by a phone.
@@ -96,19 +109,42 @@ type KeyInfo struct {
 	Name   string    `json:"name"`
 	Blob   proto.B64 `json:"blob"`
 	Policy string    `json:"policy"`
+	// Storage is StorageSecureEnclave (also when empty) or StorageSoftware (§8.2).
+	Storage string `json:"storage,omitempty"`
 }
+
+// Key storage (§4.4). An absent value means StorageSecureEnclave.
+const (
+	StorageSecureEnclave = "secure_enclave"
+	StorageSoftware      = "software"
+)
+
+// ValidStorage reports whether s is a known key storage (empty is valid).
+func ValidStorage(s string) bool {
+	return s == "" || s == StorageSecureEnclave || s == StorageSoftware
+}
+
+// IsSoftware reports whether a key with storage s is a software key.
+func IsSoftware(s string) bool { return s == StorageSoftware }
+
+// SoftwareKeyLabel is how desktops describe software keys (§4.4).
+const SoftwareKeyLabel = "software key, not hardware-protected"
 
 // PairConfirm is the §4.3 payload.
 type PairConfirm struct {
 	Secret proto.B64 `json:"secret"`
 	Phone  PhoneInfo `json:"phone"`
 	Keys   []KeyInfo `json:"keys"`
+	// Grant lets this desktop wake the phone through the relay (§6.5); absent
+	// when the phone could not register with a relay.
+	Grant *Grant `json:"grant,omitempty"`
 }
 
 // PhoneUpdate is the §4.4 payload.
 type PhoneUpdate struct {
 	Phone PhoneInfo `json:"phone"`
 	Keys  []KeyInfo `json:"keys"`
+	Grant *Grant    `json:"grant,omitempty"`
 }
 
 // PairPayload is the JSON inside the pairing QR code (§5).
@@ -156,3 +192,35 @@ func ParsePairURL(s string) (PairPayload, error) {
 	}
 	return out, nil
 }
+
+// PolicyLabel is a short human-readable description of a key policy.
+func PolicyLabel(p string) string {
+	switch p {
+	case PolicyUserPresence:
+		return "Face ID or passcode"
+	case PolicyBiometry:
+		return "Face ID only, strict"
+	case PolicyPresence:
+		return "tap to approve"
+	}
+	return p
+}
+
+// PairAck is the pair_ack payload (desktop -> phone, §5 step 6).
+type PairAck struct {
+	Status string `json:"status"`
+}
+
+// PairAck statuses.
+const (
+	PairAckPaired   = "paired"
+	PairAckDeclined = "declined"
+)
+
+// PairRevoke is the pair_revoke payload (§4.5).
+type PairRevoke struct {
+	Reason string `json:"reason,omitempty"`
+}
+
+// ReasonUnpaired is the usual PairRevoke reason.
+const ReasonUnpaired = "unpaired"

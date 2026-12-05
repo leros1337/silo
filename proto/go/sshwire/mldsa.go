@@ -61,6 +61,8 @@ func ValidateKeyBlob(blob []byte) (string, error) {
 	switch t {
 	case KeyAlgorithm:
 		_, err = ParsePublicKeyBlob(blob)
+	case KeyEd25519, KeyECDSA384, KeyECDSA521:
+		_, err = parseSoftwareKey(blob)
 	case MLDSA87Algorithm:
 		var pk []byte
 		if pk, err = ParseMLDSA87PublicKeyBlob(blob); err == nil {

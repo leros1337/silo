@@ -13,7 +13,7 @@ import (
 	"errors"
 	"math/big"
 
-	"github.com/leros1337/silo/agent/internal/proto"
+	"github.com/leros1337/silo/proto/go/proto"
 )
 
 const (
@@ -142,8 +142,12 @@ func ParsePublicKeyBlob(blob []byte) ([]byte, error) {
 // VerifySignatureBlob verifies an SSH signature blob for an
 // ecdsa-sha2-nistp256 or ssh-mldsa-87 key.
 func VerifySignatureBlob(keyBlob, data, sigBlob []byte) error {
-	if t, err := KeyType(keyBlob); err == nil && t == MLDSA87Algorithm {
+	t, _ := KeyType(keyBlob)
+	switch {
+	case t == MLDSA87Algorithm:
 		return verifyMLDSA87(keyBlob, data, sigBlob)
+	case isSoftwareType(t):
+		return verifySoftware(keyBlob, data, sigBlob)
 	}
 	return verifyECDSA(keyBlob, data, sigBlob)
 }

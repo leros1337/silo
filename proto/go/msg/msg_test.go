@@ -54,17 +54,33 @@ func TestSignResponseVariants(t *testing.T) {
 }
 
 func TestPairConfirmParses(t *testing.T) {
-	s := `{"secret":"AAEC","phone":{"id":"pid","name":"Lain's iPhone","kem":"BA","sig":"BQ","apns":"abcd","apns_env":"development"},"keys":[{"name":"GitHub","blob":"Bg","policy":"biometry"}]}`
+	s := `{"secret":"AAEC","phone":{"id":"pid","name":"Lain's iPhone","kem":"BA","sig":"BQ"},"keys":[{"name":"GitHub","blob":"Bg","policy":"biometry"}],` +
+		`"grant":{"v":1,"phone":"pid","desktop":"did","iat":1764800000,"sig":"AQ"}}`
 	var p PairConfirm
 	if err := json.Unmarshal([]byte(s), &p); err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Secret) != 3 || p.Phone.ID != "pid" || p.Phone.APNsEnv != "development" || len(p.Keys) != 1 || p.Keys[0].Policy != "biometry" {
+	if len(p.Secret) != 3 || p.Phone.ID != "pid" || len(p.Keys) != 1 || p.Keys[0].Policy != "biometry" ||
+		p.Grant == nil || p.Grant.Desktop != "did" || p.Grant.IAT != 1764800000 {
 		t.Fatalf("parsed %+v", p)
 	}
 	var u PhoneUpdate
 	if err := json.Unmarshal([]byte(s), &u); err != nil || u.Phone.Name != "Lain's iPhone" {
 		t.Fatalf("phone_update parse: %v %+v", err, u)
+	}
+}
+
+// §3.4: desktops never see APNs tokens, and an absent grant is omitted.
+func TestPhoneRecordsCarryNoTokenAndOmitMissingGrant(t *testing.T) {
+	raw, _ := json.Marshal(PairConfirm{Secret: []byte{1}, Phone: PhoneInfo{ID: "p", Name: "n", KEM: []byte{4}, Sig: []byte{4}},
+		Keys: []KeyInfo{}})
+	want := `{"secret":"AQ","phone":{"id":"p","name":"n","kem":"BA","sig":"BA"},"keys":[]}`
+	if string(raw) != want {
+		t.Fatalf("got  %s\nwant %s", raw, want)
+	}
+	raw, _ = json.Marshal(PhoneUpdate{Phone: PhoneInfo{ID: "p"}, Keys: []KeyInfo{}, Grant: &Grant{V: 1, Phone: "p", Desktop: "d", IAT: 5, Sig: []byte{1}}})
+	if !strings.Contains(string(raw), `"grant":{"v":1,"phone":"p","desktop":"d","iat":5,"sig":"AQ"}`) || strings.Contains(string(raw), "apns") {
+		t.Fatalf("phone_update: %s", raw)
 	}
 }
 
@@ -112,5 +128,56 @@ func TestFetchJSONShape(t *testing.T) {
 	want := `{"v":1,"from":"d","to":"p","id":"i","endpoints":["http://x:1"],"relay":true}`
 	if string(raw) != want {
 		t.Fatalf("got %s", raw)
+	}
+}
+
+func TestPolicies(t *testing.T) {
+	for p, label := range map[string]string{
+		PolicyUserPresence: "Face ID or passcode",
+		PolicyBiometry:     "Face ID only, strict",
+		PolicyPresence:     "tap to approve",
+	} {
+		if !ValidPolicy(p) || PolicyLabel(p) != label {
+			t.Fatalf("%q: valid=%v label=%q", p, ValidPolicy(p), PolicyLabel(p))
+		}
+	}
+	if ValidPolicy("") || ValidPolicy("biometry_any") {
+		t.Fatal("unknown policy accepted")
+	}
+}
+
+func TestKeyStorage(t *testing.T) {
+	raw, _ := json.Marshal(KeyInfo{Name: "k", Blob: []byte{1}, Policy: PolicyUserPresence})
+	if strings.Contains(string(raw), "storage") {
+		t.Fatalf("absent storage must be omitted: %s", raw)
+	}
+	raw, _ = json.Marshal(KeyInfo{Name: "k", Blob: []byte{1}, Policy: PolicyUserPresence, Storage: StorageSoftware})
+	if !strings.Contains(string(raw), `"storage":"software"`) {
+		t.Fatalf("%s", raw)
+	}
+	for s, ok := range map[string]bool{"": true, StorageSecureEnclave: true, StorageSoftware: true, "tpm": false} {
+		if ValidStorage(s) != ok {
+			t.Fatalf("ValidStorage(%q)", s)
+		}
+	}
+	if !IsSoftware(StorageSoftware) || IsSoftware("") || IsSoftware(StorageSecureEnclave) {
+		t.Fatal("IsSoftware")
+	}
+}
+
+func TestPairAck(t *testing.T) {
+	raw, _ := json.Marshal(PairAck{Status: PairAckPaired})
+	if string(raw) != `{"status":"paired"}` || PairAckDeclined != "declined" {
+		t.Fatalf("%s", raw)
+	}
+}
+
+func TestPairRevoke(t *testing.T) {
+	raw, _ := json.Marshal(PairRevoke{Reason: ReasonUnpaired})
+	if string(raw) != `{"reason":"unpaired"}` {
+		t.Fatalf("%s", raw)
+	}
+	if raw, _ := json.Marshal(PairRevoke{}); string(raw) != `{}` {
+		t.Fatalf("empty reason must be omitted: %s", raw)
 	}
 }
