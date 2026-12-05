@@ -1,0 +1,6 @@
+# Copy to .dev.vars for `wrangler dev`. Placeholders only.
+DESKTOPS={"<desktopDeviceId>":"<b64u x963 signing public key>"}
+APNS_KEY_P8="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+APNS_KEY_ID=ABC123DEFG
+APNS_TEAM_ID=TEAM123456
+APNS_TOPIC=com.example.silo
