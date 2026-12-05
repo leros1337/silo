@@ -1,0 +1,16 @@
+agent/(bin|dist)/
+(^|/)\.build/
+(^|/)\.swiftpm/
+(^|/)DerivedData/
+ios/build/
+\.xcodeproj/
+(^|/)xcuserdata/
+(^|/)node_modules/
+(^|/)\.wrangler/
+relay/dist/
+(^|/)bun\.lockb?$
+(^|/)\.DS_Store$
+\.(app|appex|framework|dSYM|xcarchive|xcresult)/
+\.(ipa|car|o|a|dylib)$
+(^|/)coverage\.(out|html)$
+\.test$

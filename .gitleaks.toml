@@ -1,0 +1,32 @@
+# gitleaks config: default rules + skip build outputs and dependency caches.
+# Run: gitleaks dir . --config .gitleaks.toml   (working tree)
+#      gitleaks git . --config .gitleaks.toml   (history)
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Build outputs, dependency and tool caches"
+paths = [
+  # Go
+  '''(^|/)agent/(bin|dist)/''',
+  # Swift / Xcode
+  '''(^|/)\.build/''',
+  '''(^|/)\.swiftpm/''',
+  '''(^|/)DerivedData/''',
+  '''(^|/)ios/build/''',
+  '''(^|/)[^/]+\.xcodeproj/''',
+  '''(^|/)xcuserdata/''',
+  '''\.(app|appex|framework|dSYM|xcarchive|xcresult)/''',
+  '''\.(ipa|car|o|a|dylib)$''',
+  # Go test/coverage outputs
+  '''(^|/)coverage\.(out|html)$''',
+  '''\.test$''',
+  # Worker / JS
+  '''(^|/)node_modules/''',
+  '''(^|/)\.wrangler/''',
+  '''(^|/)relay/dist/''',
+  '''(^|/)bun\.lockb?$''',
+  # OS noise
+  '''(^|/)\.DS_Store$''',
+]

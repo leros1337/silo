@@ -1,0 +1,43 @@
+# IDEs / editors
+.idea/
+.vscode/
+.fleet/
+.zed/
+*.swp
+*~
+.DS_Store
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.p8
+*.pem
+*.key
+.dev.vars
+secrets/
+identity.json
+
+# Go
+agent/bin/
+agent/dist/
+*.test
+*.out
+coverage.*
+
+# Swift / Xcode
+ios/build/
+ios/DerivedData/
+ios/*.xcodeproj/
+ios/SiloKit/.build/
+ios/SiloKit/.swiftpm/
+*.xcuserstate
+xcuserdata/
+
+# Worker
+relay/node_modules/
+relay/.wrangler/
+relay/dist/
+
+# iOS local config (team id, bundle prefix)
+ios/Config/Local.xcconfig

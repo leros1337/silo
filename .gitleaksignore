@@ -1,0 +1,4 @@
+# SSH public key blobs in cross-language test vectors (not secrets)
+proto/vectors/ssh.json:generic-api-key:55
+proto/vectors/ssh.json:generic-api-key:66
+proto/vectors/ssh.json:generic-api-key:67
