@@ -41,3 +41,9 @@ relay/dist/
 
 # iOS local config (team id, bundle prefix)
 ios/Config/Local.xcconfig
+
+# relayd
+relayd/dist/
+relayd/data/
+*.db
+relay/.dev.vars.bak

@@ -14,3 +14,6 @@ relay/dist/
 \.(ipa|car|o|a|dylib)$
 (^|/)coverage\.(out|html)$
 \.test$
+(^|/)proto/vectors/[^/]+\.json$
+(^|/)\.git/
+relayd/dist/

@@ -32,12 +32,28 @@ help: ## Show targets
 # ---------- all ----------
 
 .PHONY: test
-test: agent-test ios-test relay-test ## Run every test suite
+test: proto-test agent-test relayd-test ios-test relay-test ## Run every test suite
+
+GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
+GO_MODULES  := proto/go agent relayd
+
+.PHONY: vuln
+vuln: ## Known-vulnerability check of Go code and stdlib (govulncheck, all Go modules)
+	@for m in $(GO_MODULES); do echo "==> govulncheck $$m"; (cd $$m && GOWORK=off $(GOVULNCHECK) ./...) || exit 1; done
+
+.PHONY: audit
+audit: scan vuln ## Secret scan + vulnerability check
 
 .PHONY: scan
 scan: ## Secret scan (gitleaks + trufflehog)
 	gitleaks dir . --config .gitleaks.toml --no-banner
 	trufflehog filesystem . --exclude-paths=.trufflehogignore --no-update --fail
+
+# ---------- shared protocol module (Go) ----------
+
+.PHONY: proto-test
+proto-test: ## Shared Go protocol module tests (vectors, relayapi, conformance suite)
+	cd proto/go && go test -race ./...
 
 # ---------- agent (Go) ----------
 
@@ -48,6 +64,39 @@ agent-build: ## Build silo-agent for this machine
 	$(MAKE) -C agent build
 agent-all: ## Cross-compile darwin/windows/linux
 	$(MAKE) -C agent all
+
+# ---------- relayd (self-hosted Go relay) ----------
+
+RELAYD_DIST := relayd/dist
+
+.PHONY: relayd-test relayd-build relayd-all relayd-docker
+relayd-test: ## relayd tests (runs the conformance suite in-process)
+	cd relayd && go test -race ./...
+relayd-build: ## Build relayd for this machine
+	cd relayd && CGO_ENABLED=0 go build -trimpath -o dist/relayd ./cmd/relayd
+relayd-all: ## Cross-compile relayd (linux/darwin/windows)
+	@for t in linux/amd64 linux/arm64 darwin/arm64 windows/amd64; do \
+		os=$${t%/*}; arch=$${t#*/}; ext=$$( [ $$os = windows ] && echo .exe ); \
+		echo "==> $$t"; (cd relayd && CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -o dist/$$os-$$arch/relayd$$ext ./cmd/relayd); \
+	done
+relayd-docker: ## Build the relayd container image (context: repo root)
+	docker build -f relayd/Dockerfile -t silo-relayd:dev .
+
+# ---------- relay conformance ----------
+
+CONFORMANCE_APNS := 127.0.0.1:8444
+
+.PHONY: conformance-worker
+conformance-worker: ## Run the relay conformance suite against the Worker (wrangler dev)
+	@set -euo pipefail; \
+	[ -f relay/.dev.vars ] && cp relay/.dev.vars relay/.dev.vars.bak || true; \
+	(cd proto/go && go run ./relaytest/cmd/relaytest-env -format worker -apns-addr $(CONFORMANCE_APNS)) > relay/.dev.vars; \
+	rm -rf relay/.wrangler/conformance; \
+	(cd relay && exec bunx wrangler dev --local --ip 127.0.0.1 --port 8787 --persist-to .wrangler/conformance >/dev/null 2>&1) & pid=$$!; \
+	trap 'kill $$pid 2>/dev/null; pkill -f "wrangler dev --local --ip 127.0.0.1 --port 8787" || true; rm -rf "$(CURDIR)/relay/.wrangler/conformance"; rm -f "$(CURDIR)/relay/.dev.vars"; [ -f "$(CURDIR)/relay/.dev.vars.bak" ] && mv "$(CURDIR)/relay/.dev.vars.bak" "$(CURDIR)/relay/.dev.vars" || true' EXIT; \
+	for i in $$(seq 1 60); do curl -sf http://127.0.0.1:8787/v1/health >/dev/null && break; sleep 0.5; done; \
+	cd proto/go && SILO_CONFORMANCE_URL=http://127.0.0.1:8787 SILO_CONFORMANCE_APNS_ADDR=$(CONFORMANCE_APNS) \
+		go test ./relaytest -run External -count=1 -v
 
 # ---------- relay (Worker) ----------
 
@@ -118,3 +167,4 @@ ios-devices: ## List paired devices
 clean: ## Remove build outputs
 	rm -rf $(DERIVED) $(PROJECT)
 	$(MAKE) -C agent clean
+	rm -rf $(RELAYD_DIST)

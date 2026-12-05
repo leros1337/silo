@@ -10,6 +10,7 @@ description = "Build outputs, dependency and tool caches"
 paths = [
   # Go
   '''(^|/)agent/(bin|dist)/''',
+  '''(^|/)relayd/dist/''',
   # Swift / Xcode
   '''(^|/)\.build/''',
   '''(^|/)\.swiftpm/''',
@@ -29,4 +30,10 @@ paths = [
   '''(^|/)bun\.lockb?$''',
   # OS noise
   '''(^|/)\.DS_Store$''',
+]
+
+[[allowlists]]
+description = "Cross-language test vectors: throwaway keys, public keys, fake secrets (see .gitguardian.yaml)"
+paths = [
+  '''(^|/)proto/vectors/[^/]+\.json$''',
 ]
