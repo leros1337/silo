@@ -6,6 +6,7 @@
 #   make scan            gitleaks + trufflehog
 #
 # Signing: ios/Config/Local.xcconfig (gitignored) sets DEVELOPMENT_TEAM / BUNDLE_ID_PREFIX.
+# Device:  local.mk (gitignored) can set DEVICE to your iPhone's name.
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -16,7 +17,8 @@ PROJECT     := $(IOS_DIR)/Silo.xcodeproj
 SCHEME      := Silo
 CONFIG      ?= Debug
 DERIVED     := $(IOS_DIR)/build
-DEVICE      ?= iPhone Main
+-include local.mk             # personal overrides (gitignored), e.g. DEVICE = My iPhone
+DEVICE      ?= iPhone
 SIMULATOR   ?= iPhone 17
 BUNDLE_ID   = $(shell sed -n 's/^BUNDLE_ID_PREFIX *= *//p' $(IOS_DIR)/Config/Local.xcconfig 2>/dev/null || true).silo
 XCBEAUTIFY  := $(shell command -v xcbeautify >/dev/null && echo "| xcbeautify --quiet" || echo "")

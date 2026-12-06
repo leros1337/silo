@@ -39,8 +39,9 @@ relay/node_modules/
 relay/.wrangler/
 relay/dist/
 
-# iOS local config (team id, bundle prefix)
+# iOS local config (team id, bundle prefix) and personal make overrides
 ios/Config/Local.xcconfig
+local.mk
 
 # relayd
 relayd/dist/

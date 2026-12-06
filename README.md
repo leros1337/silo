@@ -88,7 +88,7 @@ make scan                # gitleaks + trufflehog
 make vuln                # govulncheck on every Go module (code paths + stdlib)
 make audit               # scan + vuln
 make conformance-worker  # relay conformance suite against the Worker (wrangler dev)
-make ios-preview         # install a preview build on DEVICE="iPhone Main" (no push)
+make ios-preview         # install a preview build on DEVICE="My iPhone" (no push)
 make ios-device          # full build with push (needs an Apple ID in Xcode)
 make agent-all           # cross-compile silo-agent
 make relayd-docker       # build the relayd container image
