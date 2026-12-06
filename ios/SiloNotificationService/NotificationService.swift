@@ -78,6 +78,9 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             case let .revoked(d):
                 // §4.5: removed; the relay grant revocation is queued for the app.
                 finishText(UnpairText.unpairedByDesktop(d.name))
+            case let .relayChanged(d, _):
+                // §4.6: record updated; registration, grant and phone_update need the app.
+                finishText(RelayChangeText.notificationBody(d.name), title: RelayChangeText.notificationTitle(d.name))
             }
         } catch {
             log.notice("request not shown: \(String(describing: error), privacy: .public)")
@@ -103,13 +106,13 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         finishText(paired ? String(localized: "Paired with \(name).") : (PairingOutcome.declined.message ?? ""))
     }
 
-    private func finishText(_ body: String) {
+    private func finishText(_ body: String, title: String = NotificationText.genericTitle) {
         let (handler, content): (((UNNotificationContent) -> Void)?, UNMutableNotificationContent?) = lock.withLock {
             defer { contentHandler = nil; self.content = nil }
             return (contentHandler, self.content)
         }
         guard let handler, let content else { return }
-        content.title = NotificationText.genericTitle
+        content.title = title
         content.body = body
         content.interruptionLevel = .active
         handler(content)

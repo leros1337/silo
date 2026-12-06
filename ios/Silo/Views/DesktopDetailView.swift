@@ -65,7 +65,7 @@ struct DesktopDetailView: View {
             } header: {
                 Text("Relay")
             } footer: {
-                Text("To change this desktop's relay, run `silo-agent init --relay …` on it and pair again.")
+                Text("To change this desktop's relay, run `silo-agent relay set <url|off>` on it.")
             }
             Section {
                 Button("Unpair", role: .destructive) { confirmUnpair = true }

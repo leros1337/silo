@@ -141,6 +141,15 @@ extension AppGroupContainer {
         removeTombstone(id: d.id)
     }
 
+    /// Replaces a stored desktop in place (e.g. after a `relay_update`, §4.6).
+    /// Unlike `saveDesktop`, a desktop that is no longer stored is not re-added.
+    public func replaceDesktop(_ d: DesktopRecord) throws {
+        var all = desktops.load()
+        guard let i = all.firstIndex(where: { $0.id == d.id }) else { return }
+        all[i] = d
+        try desktops.save(all)
+    }
+
     public func markConfirmed(desktopID: String) {
         let all = desktops.load().map { d -> DesktopRecord in
             var d = d
@@ -272,6 +281,26 @@ extension AppGroupContainer {
 public enum UnpairText {
     public static func unpairedByDesktop(_ name: String) -> String {
         String(localized: "unpair.by_desktop", defaultValue: "\(name) unpaired this iPhone")
+    }
+}
+
+/// §4.6 texts (notification extension and app banner).
+public enum RelayChangeText {
+    public static func notificationTitle(_ name: String) -> String {
+        String(localized: "relay.changed.title", defaultValue: "\(name) changed its relay")
+    }
+
+    public static func notificationBody(_ name: String) -> String {
+        String(localized: "relay.changed.body", defaultValue: "Open Silo to keep receiving requests from \(name).")
+    }
+
+    /// App banner once the move is applied; `host` nil = the desktop stopped using a relay.
+    public static func banner(_ name: String, host: String?) -> String {
+        if let host {
+            String(localized: "relay.changed.banner", defaultValue: "\(name) moved to relay \(host)")
+        } else {
+            String(localized: "relay.changed.banner.none", defaultValue: "\(name) stopped using a relay")
+        }
     }
 }
 

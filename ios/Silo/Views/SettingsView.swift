@@ -1,8 +1,10 @@
+import SiloCore
 import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmReset = false
+    @State private var relayToForget: KnownRelay?
 
     var body: some View {
         @Bindable var model = model
@@ -33,6 +35,25 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    let relays = model.knownRelays
+                    ForEach(relays) { relay in
+                        RelayRow(relay: relay) {
+                            if relay.usedBy.isEmpty {
+                                Task { await model.forgetRelay(relay) }
+                            } else {
+                                relayToForget = relay
+                            }
+                        }
+                        .disabled(model.busy)
+                    }
+                    if relays.isEmpty { Text("No relays").foregroundStyle(.secondary) }
+                } header: {
+                    Text("Relays")
+                } footer: {
+                    Text("Silo unregisters from relays no desktop uses. To move a desktop to another relay, run `silo-agent relay set <url>` on it.")
+                }
+
+                Section {
                     Button("Reset Silo", role: .destructive) { confirmReset = true }
                         .disabled(model.busy)
                 } footer: {
@@ -50,6 +71,43 @@ struct SettingsView: View {
             } message: {
                 Text("All desktops must be paired again. Relays stop sending notifications to this iPhone. SSH keys stay on the phone.")
             }
+            .confirmationDialog("Forget \(relayToForget?.host ?? "")?", isPresented: forgetDialogShown,
+                                titleVisibility: .visible, presenting: relayToForget) { relay in
+                Button("Forget and unpair", role: .destructive) { Task { await model.forgetRelay(relay) } }
+            } message: { relay in
+                Text("Forgetting this relay unpairs: \(relay.usedBy.map(\.name).formatted(.list(type: .and)))")
+            }
+        }
+    }
+
+    private var forgetDialogShown: Binding<Bool> {
+        Binding(get: { relayToForget != nil }, set: { if !$0 { relayToForget = nil } })
+    }
+}
+
+/// One relay in Settings: host, which desktops use it, registration, Forget.
+private struct RelayRow: View {
+    let relay: KnownRelay
+    let forget: () -> Void
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(relay.host)
+                Group {
+                    if relay.usedBy.isEmpty {
+                        Text("Not used")
+                    } else {
+                        Text("Used by: \(relay.usedBy.map(\.name).formatted(.list(type: .and)))")
+                    }
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+                Text(relay.registered ? "Registered" : "Not registered")
+                    .font(.caption).foregroundStyle(relay.registered ? .green : .secondary)
+            }
+            Spacer()
+            Button("Forget", role: .destructive, action: forget)
+                .buttonStyle(.borderless)
         }
     }
 }

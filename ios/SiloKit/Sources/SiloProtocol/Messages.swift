@@ -135,6 +135,16 @@ public struct PairRevoke: Codable, Hashable, Sendable {
     public init(reason: String = "unpaired") { self.reason = reason }
 }
 
+/// §4.6 desktop → phone: the desktop moved to another relay, or stopped using
+/// one (`relay` absent), without re-pairing (`silo-agent relay set <url|off>`).
+public struct RelayUpdate: Codable, Hashable, Sendable {
+    /// The new relay (https with a host); omitted when the desktop stops using one.
+    public var relay: String?
+    /// How the phone answers, as in `sign_request`; `reply.relay` refers to the **new** relay.
+    public var reply: SignRequest.Reply?
+    public init(relay: String?, reply: SignRequest.Reply?) { self.relay = relay; self.reply = reply }
+}
+
 /// §4.4 phone → desktop: same as `pair_confirm` without `secret`.
 public struct PhoneUpdate: Codable, Hashable, Sendable {
     public var phone: PhoneRecord

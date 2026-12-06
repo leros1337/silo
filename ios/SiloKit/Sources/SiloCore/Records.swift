@@ -21,8 +21,15 @@ public struct DesktopRecord: Codable, Hashable, Sendable, Identifiable {
     /// §5: false until the computer confirms the SAS (200 / `pair_ack`). Absent in
     /// records from before the SAS step → confirmed.
     public var confirmed: Bool?
+    /// Envelope `ts` of the last applied `relay_update` (§4.6); later ones must be
+    /// newer. Absent in older records (= none applied).
+    public var relayUpdatedAt: Int64?
+    /// Set when a `relay_update` was applied; cleared once a `phone_update` reached
+    /// the desktop (§4.6 step 2), so a failed delivery is retried on the next activation.
+    public var relayChangePending: Bool?
 
     public var isConfirmed: Bool { confirmed ?? true }
+    public var isRelayChangePending: Bool { relayChangePending ?? false }
     /// §5 fingerprint of the desktop's signing key, e.g. `6020-0D67-F930-6555`.
     public var fingerprint: String { PairingCodes.fingerprint(signingPublicKey: sig) }
     /// "New" badge: paired within the last 7 days (§4.1).

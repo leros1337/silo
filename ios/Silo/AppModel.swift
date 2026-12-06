@@ -199,12 +199,27 @@ final class AppModel {
         await manager.flushRevocations()
         let result = await manager.sync(desktops: container.desktops.load(), token: token, forceRegister: forceRegister)
         for (id, w) in result.warnings { relayWarnings[id] = w.message }
-        guard !result.updated.isEmpty else { return }
-        save(result.updated)
+        if !result.updated.isEmpty { save(result.updated) }
         for d in result.updated {
             relayWarnings[d.id] = nil
-            _ = await sendUpdate(to: d)
+            if await sendUpdate(to: d) { clearRelayChangePending(d.id) }
         }
+        // §4.6 step 2: a desktop that moved also gets a phone_update when no new grant
+        // was issued (no relay any more, or none possible yet), so it learns the move
+        // is done. Retried on later activations until delivered.
+        let granted = Set(result.updated.map(\.id))
+        for d in container.desktops.load() where d.isConfirmed && d.isRelayChangePending && !granted.contains(d.id) {
+            if await sendUpdate(to: d) { clearRelayChangePending(d.id) }
+        }
+        // §4.6 step 3 / §6.5: unregister from relays no desktop uses any more.
+        if !(await manager.cleanupUnused(desktops: container.desktops.load())).isEmpty { refresh() }
+    }
+
+    private func clearRelayChangePending(_ id: String) {
+        guard var d = container.desktops.load().first(where: { $0.id == id }), d.isRelayChangePending else { return }
+        d.relayChangePending = nil
+        try? container.replaceDesktop(d)
+        refresh()
     }
 
     func relayInfo(for d: DesktopRecord) -> RelayInfo? {
@@ -261,6 +276,9 @@ final class AppModel {
                 return nil
             case let .revoked(d):
                 desktopUnpairedUs(d)
+                return nil
+            case let .relayChanged(d, _):
+                desktopChangedRelay(d)
                 return nil
             }
         } catch {
@@ -441,15 +459,54 @@ final class AppModel {
     /// §4.5 phone-initiated unpair: forget the desktop and its requests now, keep a
     /// tombstone to deliver `pair_revoke` (retried for 7 days), and revoke its grant
     /// at the relay (§6.5, queued if offline).
+    /// Then unregisters from relays no desktop uses any more (§6.5).
     func unpair(_ d: DesktopRecord) {
-        container.unpair(desktopID: d.id)
-        relayWarnings[d.id] = nil
-        refresh()
+        unpairLocally(d)
         guard let manager = relayManager else { return }
         Task {
             await manager.unpaired(d)
             await deliverPendingUnpairs()
+            await cleanupRelays()
         }
+    }
+
+    private func unpairLocally(_ d: DesktopRecord) {
+        container.unpair(desktopID: d.id)
+        relayWarnings[d.id] = nil
+        refresh()
+    }
+
+    /// §6.5: `DELETE /v1/phones` at relays no paired desktop uses (10-minute grace).
+    private func cleanupRelays() async {
+        guard let manager = relayManager else { return }
+        _ = await manager.cleanupUnused(desktops: container.desktops.load())
+        refresh()
+    }
+
+    /// Relays for Settings: every relay a desktop uses or this phone is registered at.
+    var knownRelays: [KnownRelay] {
+        _ = desktops // observation: recompute when desktops change
+        return relayManager?.knownRelays(desktops: container.desktops.load()) ?? []
+    }
+
+    /// §6.5 "users can also forget a relay by hand": desktops still using it are
+    /// unpaired first (tombstone + `pair_revoke`, grant revoked), then the phone
+    /// unregisters there and forgets it.
+    func forgetRelay(_ relay: KnownRelay) async {
+        guard let manager = relayManager else { return }
+        busy = true
+        defer { busy = false }
+        let users = container.desktops.load().filter { d in relay.usedBy.contains { $0.id == d.id } }
+        for d in users {
+            unpairLocally(d)
+            await manager.unpaired(d)
+        }
+        await deliverPendingUnpairs()
+        let done = await manager.forget(relay: relay.url)
+        refresh()
+        banner = done
+            ? String(localized: "Silo forgot the relay \(relay.host).")
+            : String(localized: "\(relay.host) couldn't be reached. Silo will unregister there later.")
     }
 
     /// Delivers outstanding `pair_revoke`s (on unpair, activation, and after other relay work).
@@ -468,6 +525,16 @@ final class AppModel {
         relayWarnings[d.id] = nil
         refresh()
         notice = UnpairText.unpairedByDesktop(d.name)
+        Task { await relaySync() }
+    }
+
+    /// §4.6: the desktop moved to another relay (applied by the processor, the
+    /// previous relay's grant revocation queued). Register / grant / `phone_update`
+    /// and the cleanup of the previous relay happen in `relaySync`.
+    func desktopChangedRelay(_ d: DesktopRecord) {
+        relayWarnings[d.id] = nil
+        refresh()
+        banner = RelayChangeText.banner(d.name, host: d.relayURL.map { $0.host ?? $0.absoluteString })
         Task { await relaySync() }
     }
 

@@ -10,6 +10,8 @@ public enum EnvelopeKind: String, Codable, Sendable, CaseIterable {
     /// §4.5: either side unpairs.
     case pairRevoke = "pair_revoke"
     case phoneUpdate = "phone_update"
+    /// §4.6: desktop → phone, the desktop moved to another relay (or stopped using one).
+    case relayUpdate = "relay_update"
 
     /// Accepted |now − ts| in seconds (PROTOCOL.md §3.3).
     public var maxSkew: Int64 { self == .pairConfirm ? 600 : 120 }

@@ -103,6 +103,19 @@ public struct RelayRecord: Codable, Hashable, Sendable {
     public var claimAttempts: [Int64]?
 }
 
+/// A relay as listed in Settings (§6.5 "Unregistering": users can forget one by hand).
+public struct KnownRelay: Hashable, Sendable, Identifiable {
+    /// Normalised URL (no trailing slash).
+    public var url: String
+    public var host: String
+    /// This phone's APNs token is registered there.
+    public var registered: Bool
+    /// Desktops (confirmed or not) whose relay this is, sorted by name.
+    public var usedBy: [DesktopRecord]
+
+    public var id: String { url }
+}
+
 /// A revocation that could not be delivered yet (§6.5: sent on unpair).
 public struct PendingRevocation: Codable, Hashable, Sendable {
     public var relay: String
@@ -350,6 +363,88 @@ public struct RelayManager: Sendable {
             q.append(r)
             try? revocationStore.save(q)
         }
+    }
+
+    // MARK: unregistering (§6.5)
+
+    /// §6.5: relays registered at in the last 10 minutes are skipped by
+    /// `cleanupUnused`, so a pairing in progress keeps its registration.
+    public static let unregisterGrace: Int64 = 600
+
+    /// §6.5 "Unregistering": `DELETE /v1/phones` at every relay this phone is
+    /// registered at that no desktop in `desktops` (confirmed or not) uses, and
+    /// that was registered more than 10 minutes ago. Records of unused relays the
+    /// phone is not registered at (info cache only) are dropped without a call.
+    /// Transient failures keep the record, so the next call retries.
+    /// Returns the relays that are done with (unregistered, or rejected for good).
+    @discardableResult
+    public func cleanupUnused(desktops: [DesktopRecord]) async -> [String] {
+        let used = Set(desktops.compactMap(\.relay).map(Self.key))
+        let all = recordStore.load() ?? [:]
+        var done: [String] = []
+        for (relay, r) in all.sorted(by: { $0.key < $1.key }) where !used.contains(Self.key(relay)) {
+            guard r.registeredToken != nil else { removeRecord(relay); continue }
+            guard now() - (r.registeredAt ?? 0) > Self.unregisterGrace else { continue }
+            if await unregister(relay) { done.append(relay) }
+        }
+        return done
+    }
+
+    /// Forgets one relay by hand, regardless of the 10-minute guard: unregisters if
+    /// registered, then drops its record. The caller makes sure no desktop uses it
+    /// (unpairing them first). Returns false on a transient failure (the record is
+    /// kept and `cleanupUnused` retries it).
+    public func forget(relay raw: String) async -> Bool {
+        let relay = Self.key(raw)
+        guard let r = record(for: relay) else { return true }
+        guard r.registeredToken != nil else { removeRecord(relay); return true }
+        return await unregister(relay)
+    }
+
+    /// `DELETE /v1/phones`. `200` / `404`: the registration and every grant are gone,
+    /// so the record and queued revocations for that relay are dropped. Other final
+    /// `4xx`: the record is dropped (no endless retries), but queued revocations stay,
+    /// since the grants are not known to be gone. Transient: kept, returns false.
+    private func unregister(_ relay: String) async -> Bool {
+        guard let url = URL(string: relay) else { removeRecord(relay); return true }
+        do {
+            try await makeClient(url).unregister()
+        } catch .http(404) {
+            // already gone
+        } catch {
+            let transient: Bool = switch error {
+            case .unreachable, .rateLimited, .badResponse: true
+            case .http(let s): s >= 500
+            default: false
+            }
+            if transient { return false }
+            removeRecord(relay)
+            return true
+        }
+        removeRecord(relay)
+        let q = pendingRevocations
+        let kept = q.filter { Self.key($0.relay) != Self.key(relay) }
+        if kept.count != q.count { try? revocationStore.save(kept) }
+        return true
+    }
+
+    private func removeRecord(_ relay: String) {
+        var all = recordStore.load() ?? [:]
+        guard all.removeValue(forKey: Self.key(relay)) != nil else { return }
+        try? recordStore.save(all)
+    }
+
+    /// Relays shown in Settings: every relay a desktop uses or this phone is
+    /// registered at, sorted by host.
+    public func knownRelays(desktops: [DesktopRecord]) -> [KnownRelay] {
+        let byRelay = Dictionary(grouping: desktops.filter { $0.relay != nil }) { Self.key($0.relay!) }
+        let registered = Set(registeredRelays)
+        let urls = Set(byRelay.keys).union(registered)
+        return urls.map { url in
+            KnownRelay(url: url, host: URL(string: url)?.host ?? url, registered: registered.contains(url),
+                       usedBy: (byRelay[url] ?? []).sorted { ($0.name, $0.id) < ($1.name, $1.id) })
+        }
+        .sorted { ($0.host, $0.url) < ($1.host, $1.url) }
     }
 
     /// "Reset Silo": `DELETE /v1/phones` at every relay in use (best effort) and
