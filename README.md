@@ -14,6 +14,18 @@ the phone, which tells you what is being signed. You approve it with Face ID.
 Inspired by [Secretive](https://github.com/maxgoedjen/secretive) (MIT); parts of
 its SSH and Secure Enclave code are forked into `ios/SiloKit`.
 
+### Built for AI coding agents
+
+Coding agents such as **T3 Code**, **Orca**, **Paseo** and others run `git commit`,
+`git push` and signed commits on your machine. With Silo as the SSH agent, each of
+those signatures waits for **your approval on the iPhone**. An agent can prepare
+the work, but it can't push to your remotes or sign a commit in your name until you
+approve it with Face ID, from wherever you are. The phone shows what is being
+signed (a push to `github.com` as `git`, or a git commit signature), so you approve
+deliberately rather than blindly. Point the agent's environment at Silo
+(`SSH_AUTH_SOCK`, or `silo-agent service install --set-env` on macOS for GUI apps)
+and nothing else changes.
+
 ```
 ssh / git ─► silo-agent ──(1) push, E2E encrypted──► relay ─► APNs ─► iPhone
                  ▲                                                      │ Face ID
