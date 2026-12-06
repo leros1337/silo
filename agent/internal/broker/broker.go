@@ -256,6 +256,21 @@ func (b *Broker) FailPhone(phoneID string, err error) int {
 	return n
 }
 
+// PendingPhones lists the phones that have in-flight requests (each once).
+func (b *Broker) PendingPhones() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range b.pending {
+		if !seen[p.phoneID] {
+			seen[p.phoneID] = true
+			out = append(out, p.phoneID)
+		}
+	}
+	return out
+}
+
 // Outbox returns the sealed sign_request of a still-pending request
 // (PROTOCOL.md §6.3). The entry goes away with the pending request.
 func (b *Broker) Outbox(id string) (*proto.Envelope, bool) {

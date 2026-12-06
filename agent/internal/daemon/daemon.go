@@ -462,35 +462,37 @@ func (d *Daemon) refreshRelayInfo(ctx context.Context) error {
 	return nil
 }
 
-// watchRemovedPhones fails in-flight sign requests for phones that vanish
-// from phones.json, e.g. removed by `silo-agent unpair` in another process
-// (phone-initiated pair_revoke already fails them directly).
+// watchRemovedPhones fails in-flight sign requests whose phone is no longer
+// in phones.json, e.g. removed by `silo-agent unpair` in another process
+// (phone-initiated pair_revoke already fails them directly). It compares the
+// broker's pending requests with the store on every tick instead of diffing
+// snapshots, so a phone removed before the first tick is caught too.
 func (d *Daemon) watchRemovedPhones(ctx context.Context) {
-	known := map[string]string{}
-	for _, p := range d.store.Phones() {
-		known[p.ID] = p.Name
-	}
+	names := map[string]string{}
 	t := time.NewTicker(d.storeWatch)
 	defer t.Stop()
 	for {
+		present := map[string]bool{}
+		for _, p := range d.store.Phones() {
+			present[p.ID], names[p.ID] = true, p.Name
+		}
+		for _, id := range d.broker.PendingPhones() {
+			if present[id] {
+				continue
+			}
+			if n := d.broker.FailPhone(id, broker.ErrPhoneUnpaired); n > 0 {
+				name := names[id]
+				if name == "" {
+					name = id
+				}
+				d.log.Info("phone removed; failed its pending sign requests", "phone", name, "requests", n)
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
-		now := map[string]string{}
-		for _, p := range d.store.Phones() {
-			now[p.ID] = p.Name
-		}
-		for id, name := range known {
-			if _, ok := now[id]; ok {
-				continue
-			}
-			if n := d.broker.FailPhone(id, broker.ErrPhoneUnpaired); n > 0 {
-				d.log.Info("phone removed; failed its pending sign requests", "phone", name, "requests", n)
-			}
-		}
-		known = now
 	}
 }
 

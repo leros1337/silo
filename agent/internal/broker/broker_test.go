@@ -367,6 +367,9 @@ func TestFailPhoneEndsItsPendingRequests(t *testing.T) {
 		}()
 	}
 	waitPending(t, f.broker, 2)
+	if got := f.broker.PendingPhones(); len(got) != 1 || got[0] != f.phone.ID() {
+		t.Fatalf("pending phones %v", got)
+	}
 	if n := f.broker.FailPhone("someone-else", ErrPhoneUnpaired); n != 0 {
 		t.Fatalf("failed %d requests of another phone", n)
 	}
@@ -379,7 +382,7 @@ func TestFailPhoneEndsItsPendingRequests(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	}
-	if time.Since(start) > time.Second || f.broker.Pending() != 0 {
+	if time.Since(start) > time.Second || f.broker.Pending() != 0 || len(f.broker.PendingPhones()) != 0 {
 		t.Fatal("pending requests not failed promptly")
 	}
 }
