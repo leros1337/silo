@@ -262,9 +262,17 @@ func TestMaxPendingCap(t *testing.T) {
 		go func() { _, err := f.broker.Sign(ctx, f.phone.KeyBlob(), []byte("x"), 0, nil); done <- err }()
 	}
 	waitPending(t, f.broker, 2)
-	f.mu.Lock()
-	pushesBefore := f.pushes
-	f.mu.Unlock()
+	// Pending is recorded before the push: wait until both pushes happened,
+	// or a late push of the second request looks like the over-cap one.
+	var pushesBefore int
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		f.mu.Lock()
+		pushesBefore = f.pushes
+		f.mu.Unlock()
+		if pushesBefore >= 2 || time.Now().After(deadline) {
+			break
+		}
+	}
 	start := time.Now()
 	if _, err := f.broker.Sign(context.Background(), f.phone.KeyBlob(), []byte("x"), 0, nil); !errors.Is(err, ErrTooManyPending) {
 		t.Fatalf("got %v", err)

@@ -78,6 +78,9 @@ func directPush(e *env, _ store.Phone, envl *proto.Envelope) error {
 	}
 	go func() {
 		resp, req, err := e.phone.HandleSignRequest(envl)
+		if errors.Is(err, testphone.ErrUnknownDesktop) {
+			return // unpaired while the push was in flight: the app drops it too (§4.5)
+		}
 		if err != nil {
 			e.t.Errorf("phone: %v", err)
 			return
