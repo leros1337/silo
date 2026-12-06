@@ -35,6 +35,7 @@ commands:
   keys      print public keys and git / ssh setup hints
   unpair    remove a paired phone: unpair <phone id or name>
   service   start at login: service install [--set-env] | uninstall | status | restart
+  update    install the latest signed release (Linux; --check reports on any OS)
   version   print the version
 
 --home overrides the config directory (also $SILO_HOME).
@@ -89,6 +90,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 	cmds := map[string]func(*env, []string) error{
 		"init": cmdInit, "run": cmdRun, "pair": cmdPair, "status": cmdStatus,
 		"keys": cmdKeys, "unpair": cmdUnpair, "version": cmdVersion, "service": cmdService,
+		"update": cmdUpdate,
 	}
 	cmd, ok := cmds[rest[0]]
 	if !ok {
