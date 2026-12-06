@@ -591,3 +591,17 @@ func TestUnpairIDStartingWithDash(t *testing.T) {
 		t.Fatal("two arguments must be a usage error")
 	}
 }
+
+// Package validators (winget) and users expect --version to exit 0.
+func TestVersionFlags(t *testing.T) {
+	for _, flag := range []string{"--version", "-version", "-v"} {
+		code, out, errs := run(t, t.TempDir(), flag)
+		if code != 0 || !strings.HasPrefix(out, "silo-agent ") {
+			t.Fatalf("%s: %d %q %q", flag, code, out, errs)
+		}
+	}
+	var out, errb bytes.Buffer
+	if code := runMain([]string{"--version"}, &out, &errb); code != 0 || !strings.HasPrefix(out.String(), "silo-agent ") {
+		t.Fatalf("without --home: %d %q %q", code, out.String(), errb.String())
+	}
+}

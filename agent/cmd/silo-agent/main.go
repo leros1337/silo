@@ -38,7 +38,7 @@ commands:
   service   start at login: service install [--set-env] | uninstall | status | restart
   update    install the latest signed release (Linux; --check reports on any OS)
   ssh-config  point ~/.ssh/config at the agent: ssh-config install [--host P]... | uninstall | status
-  version   print the version
+  version   print the version (also --version or -v)
 
 --home overrides the config directory (also $SILO_HOME).
 `
@@ -71,8 +71,16 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 	global.SetOutput(stderr)
 	global.Usage = func() { fmt.Fprint(stderr, usage) }
 	home := global.String("home", "", "config directory")
+	showVersion := global.Bool("version", false, "print the version and exit")
+	global.BoolVar(showVersion, "v", false, "print the version and exit")
 	if err := global.Parse(args); err != nil {
 		return 2
+	}
+	if *showVersion {
+		// Before any config lookup: works on a machine that was never set up
+		// (package validators run exactly this).
+		_ = cmdVersion(&env{stdout: stdout, stderr: stderr}, nil)
+		return 0
 	}
 	rest := global.Args()
 	if len(rest) == 0 {
