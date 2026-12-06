@@ -96,4 +96,7 @@ make relayd-docker       # build the relayd container image
 
 You can work on the whole flow without an iPhone, using `silo-fakephone` and the in-process fake relay (see [`agent/README.md`](agent/README.md)). iOS signing settings live in `ios/Config/Local.xcconfig` (copy the `.example`).
 
-Third-party code: Secretive (MIT), Go `x/crypto` bcrypt_pbkdf ported to Swift (BSD-3); see [`ios/THIRD_PARTY_NOTICES.md`](ios/THIRD_PARTY_NOTICES.md).
+## License
+
+[MIT](LICENSE). Third-party code keeps its own license: Secretive (MIT) and Go `x/crypto`'s bcrypt_pbkdf
+ported to Swift (BSD-3); see [`ios/THIRD_PARTY_NOTICES.md`](ios/THIRD_PARTY_NOTICES.md).

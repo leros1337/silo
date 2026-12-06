@@ -16,5 +16,6 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "deploy": "wrangler deploy"
-  }
+  },
+  "license": "MIT"
 }
