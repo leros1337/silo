@@ -4,7 +4,44 @@ package fsutil
 import (
 	"os"
 	"path/filepath"
+	"time"
 )
+
+// retryFor bounds how long a Windows rename or read waits for another
+// process (e.g. `silo-agent pair` polling pairing.json while the daemon
+// writes it) to let go of the file.
+const retryFor = 2 * time.Second
+
+// retry runs op until it succeeds, fails with a non-transient error, or
+// retryFor has passed.
+func retry(op func() error) error { return retryWith(op, transient, retryFor) }
+
+func retryWith(op func() error, transient func(error) bool, budget time.Duration) error {
+	deadline := time.Now().Add(budget)
+	delay := time.Millisecond
+	for {
+		err := op()
+		if err == nil || !transient(err) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(delay)
+		if delay < 50*time.Millisecond {
+			delay *= 2
+		}
+	}
+}
+
+// ReadFile is os.ReadFile that, on Windows, rides out a concurrent atomic
+// replace of the file by another process.
+func ReadFile(path string) ([]byte, error) {
+	var raw []byte
+	err := retry(func() error {
+		var err error
+		raw, err = os.ReadFile(path)
+		return err
+	})
+	return raw, err
+}
 
 // WriteFileAtomic writes data to a temp file in the same directory and renames
 // it over path, so readers in other processes never see a partial file. The
@@ -38,7 +75,7 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := retry(func() error { return os.Rename(tmp, path) }); err != nil {
 		return err
 	}
 	ok = true

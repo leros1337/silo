@@ -1,0 +1,6 @@
+# LF everywhere, also in Windows checkouts: golden files, test vectors and
+# scripts are compared byte for byte or run by bash.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.p12 binary

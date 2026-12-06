@@ -107,7 +107,7 @@ func newWatched(t *testing.T, fn *fakeNet, relayURL string, tick <-chan time.Tim
 	dir := shortDir(t)
 	id, _, _ := config.LoadOrCreateIdentity(filepath.Join(dir, "identity.json"))
 	cfg := config.Defaults()
-	cfg.SocketPath = filepath.Join(dir, "a.sock")
+	cfg.SocketPath, cfg.PipeName = filepath.Join(dir, "a.sock"), testPipe(t)
 	cfg.RelayURL = relayURL
 	d, err := New(Options{Dir: dir, Config: cfg, Identity: id, Discover: fn.discover, Listen: fn.listen, Tick: tick,
 		Pusher: broker.PusherFunc(func(context.Context, store.Phone, *proto.Envelope) error { return nil })})
@@ -227,7 +227,7 @@ func TestExplicitListenAddrStillFailsFast(t *testing.T) {
 	dir := shortDir(t)
 	id, _, _ := config.LoadOrCreateIdentity(filepath.Join(dir, "identity.json"))
 	cfg := config.Defaults()
-	cfg.SocketPath = filepath.Join(dir, "a.sock")
+	cfg.SocketPath, cfg.PipeName = filepath.Join(dir, "a.sock"), testPipe(t)
 	cfg.ListenAddr, cfg.Port = "127.0.0.1", busy.Addr().(*net.TCPAddr).Port
 	if _, err := New(Options{Dir: dir, Config: cfg, Identity: id}); err == nil {
 		t.Fatal("explicit listen_addr bind failure must be fatal")
@@ -301,7 +301,7 @@ func TestPairAckPushedAfterDecision(t *testing.T) {
 	dir := shortDir(t)
 	id, _, _ := config.LoadOrCreateIdentity(filepath.Join(dir, "identity.json"))
 	cfg := config.Defaults()
-	cfg.SocketPath = filepath.Join(dir, "a.sock")
+	cfg.SocketPath, cfg.PipeName = filepath.Join(dir, "a.sock"), testPipe(t)
 	d, err := New(Options{Dir: dir, Config: cfg, Identity: id, Discover: fn.discover, Listen: fn.listen,
 		Pusher: broker.PusherFunc(func(_ context.Context, p store.Phone, env *proto.Envelope) error {
 			mu.Lock()
@@ -373,7 +373,7 @@ func TestRelay413FallsBackToFetch(t *testing.T) {
 	dir := shortDir(t)
 	id, _, _ := config.LoadOrCreateIdentity(filepath.Join(dir, "identity.json"))
 	cfg := config.Defaults()
-	cfg.SocketPath = filepath.Join(dir, "a.sock")
+	cfg.SocketPath, cfg.PipeName = filepath.Join(dir, "a.sock"), testPipe(t)
 	cfg.RelayURL = srv.URL
 	d, err := New(Options{Dir: dir, Config: cfg, Identity: id, Discover: fn.discover, Listen: fn.listen})
 	if err != nil {
@@ -434,7 +434,7 @@ func newRelayDaemon(t *testing.T, relayURL string) (*Daemon, *proto.Identity) {
 	dir := shortDir(t)
 	id, _, _ := config.LoadOrCreateIdentity(filepath.Join(dir, "identity.json"))
 	cfg := config.Defaults()
-	cfg.SocketPath = filepath.Join(dir, "a.sock")
+	cfg.SocketPath, cfg.PipeName = filepath.Join(dir, "a.sock"), testPipe(t)
 	cfg.RelayURL = relayURL
 	d, err := New(Options{Dir: dir, Config: cfg, Identity: id, Discover: fn.discover, Listen: fn.listen})
 	if err != nil {
@@ -515,7 +515,7 @@ func TestTombstonesRetriedOnStart(t *testing.T) {
 	_ = ts.Put(tombstone.Tombstone{PhoneID: phone.ID(), Name: "p", KEM: phone.Identity.KEMPublic(), Sig: phone.Identity.SigPublic(),
 		Grant: &g, Created: time.Now()})
 	cfg := config.Defaults()
-	cfg.SocketPath = filepath.Join(dir, "a.sock")
+	cfg.SocketPath, cfg.PipeName = filepath.Join(dir, "a.sock"), testPipe(t)
 	d, err := New(Options{Dir: dir, Config: cfg, Identity: id, Discover: fn.discover, Listen: fn.listen,
 		Pusher: broker.PusherFunc(func(_ context.Context, p store.Phone, env *proto.Envelope) error {
 			mu.Lock()
@@ -564,7 +564,7 @@ func TestTombstoneExpiresAfterSevenDaysOnTheDaemonClock(t *testing.T) {
 	_ = ts.Put(tombstone.Tombstone{PhoneID: phone.ID(), Name: "p", KEM: phone.Identity.KEMPublic(), Sig: phone.Identity.SigPublic(),
 		Grant: &g, Created: clock.Add(-tombstone.MaxAge - time.Hour)})
 	cfg := config.Defaults()
-	cfg.SocketPath = filepath.Join(dir, "a.sock")
+	cfg.SocketPath, cfg.PipeName = filepath.Join(dir, "a.sock"), testPipe(t)
 	d, err := New(Options{Dir: dir, Config: cfg, Identity: id, Discover: fn.discover, Listen: fn.listen,
 		Now: func() time.Time { return clock },
 		Pusher: broker.PusherFunc(func(context.Context, store.Phone, *proto.Envelope) error {
@@ -599,7 +599,7 @@ func TestPhoneRemovedByAnotherProcessFailsPendingSigns(t *testing.T) {
 		keys = append(keys, store.Key{Name: k.Name, Blob: k.Blob, Policy: k.Policy})
 	}
 	cfg := config.Defaults()
-	cfg.SocketPath = filepath.Join(dir, "a.sock")
+	cfg.SocketPath, cfg.PipeName = filepath.Join(dir, "a.sock"), testPipe(t)
 	cfg.RelayURL = "http://127.0.0.1:1" // a reply path exists; the push itself is faked
 	d, err := New(Options{Dir: dir, Config: cfg, Identity: id, Discover: fn.discover, Listen: fn.listen,
 		StoreWatchInterval: 20 * time.Millisecond,

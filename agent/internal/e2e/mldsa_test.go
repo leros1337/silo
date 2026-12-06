@@ -257,6 +257,7 @@ func TestForgedMLDSASignatureRejected(t *testing.T) {
 // once the local OpenSSH supports ssh-mldsa-87. OpenSSH 10.5 does not (it
 // only ships ssh-mldsa44-ed25519@openssh.com), so this skips today.
 func TestSSHKeygenMLDSA(t *testing.T) {
+	skipOpenSSHOnWindows(t)
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
 		t.Skip("ssh-keygen not on PATH")

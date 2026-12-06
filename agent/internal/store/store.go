@@ -120,7 +120,7 @@ func (s *Store) loadLocked() error {
 	if err != nil {
 		return err
 	}
-	raw, err := os.ReadFile(s.path)
+	raw, err := fsutil.ReadFile(s.path)
 	if err != nil {
 		return err
 	}

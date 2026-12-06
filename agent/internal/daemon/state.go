@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"encoding/json"
-	"os"
 	"time"
 
 	"github.com/leros1337/silo/agent/internal/fsutil"
@@ -18,7 +17,7 @@ type State struct {
 
 // ReadState reads the state file.
 func ReadState(path string) (State, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := fsutil.ReadFile(path)
 	if err != nil {
 		return State{}, err
 	}

@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
 	"slices"
 	"sync"
 	"time"
@@ -50,7 +49,7 @@ type Store struct {
 }
 
 func (s *Store) read() ([]Tombstone, error) {
-	raw, err := os.ReadFile(s.Path)
+	raw, err := fsutil.ReadFile(s.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

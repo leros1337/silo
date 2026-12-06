@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -94,6 +95,34 @@ func directPush(e *env, _ store.Phone, envl *proto.Envelope) error {
 	return nil
 }
 
+// agentAddr is a per-test agent endpoint: a unix socket in dir, or on
+// Windows a named pipe (the agent never listens on a socket file there).
+func agentAddr(dir string) string {
+	if runtime.GOOS == "windows" {
+		return `\\.\pipe\silo-e2e-` + filepath.Base(dir)
+	}
+	return filepath.Join(dir, "agent.sock")
+}
+
+// dialAgent connects to the test agent (socket or pipe).
+func dialAgent(t testing.TB, addr string) net.Conn {
+	t.Helper()
+	c, err := listener.Dial(addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// skipOpenSSHOnWindows: the OpenSSH tools first on PATH in CI's Git Bash are
+// MSYS builds that can't open named pipes; macOS and Linux cover these.
+func skipOpenSSHOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("real OpenSSH client tests run on macOS and Linux")
+	}
+}
+
 func shortTempDir(t *testing.T) string {
 	t.Helper()
 	d, err := os.MkdirTemp("", "silo-e2e")
@@ -118,7 +147,7 @@ func startWith(t *testing.T, extra daemon.Options) *env {
 func startFull(t *testing.T, timeout time.Duration, push pushFunc, relayURL string, optMod func(*daemon.Options), mods ...func(*config.Config)) *env {
 	t.Helper()
 	e := &env{t: t, dir: shortTempDir(t), done: make(chan error, 1)}
-	e.sock = filepath.Join(e.dir, "agent.sock")
+	e.sock = agentAddr(e.dir)
 	id, _, err := config.LoadOrCreateIdentity(config.Paths{Dir: e.dir}.Identity())
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +156,7 @@ func startFull(t *testing.T, timeout time.Duration, push pushFunc, relayURL stri
 	cfg.Name = "test-desktop"
 	cfg.RequestTimeout = config.Duration(timeout)
 	cfg.RelayURL = relayURL
+	cfg.SocketPath, cfg.PipeName = e.sock, e.sock // only the one for this OS is used
 	for _, m := range mods {
 		m(&cfg)
 	}
@@ -298,10 +328,7 @@ func (e *env) waitAcks(n int) []string {
 
 func (e *env) client() (agent.ExtendedAgent, func()) {
 	e.t.Helper()
-	c, err := net.Dial("unix", e.sock)
-	if err != nil {
-		e.t.Fatal(err)
-	}
+	c := dialAgent(e.t, e.sock)
 	return agent.NewClient(c), func() { c.Close() }
 }
 
@@ -449,6 +476,7 @@ func TestEndToEndViaRelay(t *testing.T) {
 
 // TestSSHKeygenSignVerify drives the real OpenSSH tooling through the agent.
 func TestSSHKeygenSignVerify(t *testing.T) {
+	skipOpenSSHOnWindows(t)
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
 		t.Skip("ssh-keygen not on PATH")
@@ -509,10 +537,7 @@ func TestClientDisconnectDropsRequest(t *testing.T) {
 		return nil
 	}, "")
 	e.pair()
-	c, err := net.Dial("unix", e.sock)
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := dialAgent(t, e.sock)
 	signErr := make(chan error, 1)
 	go func() { _, err := agent.NewClient(c).Sign(e.pub(), []byte("x")); signErr <- err }()
 	req := <-captured

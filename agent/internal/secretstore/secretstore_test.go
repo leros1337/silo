@@ -83,7 +83,7 @@ func TestKeychainAccount(t *testing.T) {
 		t.Fatalf("trailing slash: %q", a)
 	}
 	other := "/tmp/silo-dev/home"
-	sum := sha256.Sum256([]byte(other))
+	sum := sha256.Sum256([]byte(filepath.Clean(other))) // Windows: \tmp\silo-dev\home
 	want := "identity:" + hex.EncodeToString(sum[:])[:8]
 	if a := KeychainAccount(other, def); a != want {
 		t.Fatalf("got %q want %q", a, want)

@@ -22,7 +22,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -98,7 +97,7 @@ func WriteSession(path string, s Session) error {
 
 // ReadSession reads pairing.json (ErrNoSession if absent).
 func ReadSession(path string) (Session, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := fsutil.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Session{}, ErrNoSession
 	}

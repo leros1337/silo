@@ -45,6 +45,7 @@ func TestDirPerOS(t *testing.T) {
 func TestLoadMissingGivesDefaults(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 	c, err := Load(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

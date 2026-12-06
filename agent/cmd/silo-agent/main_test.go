@@ -6,7 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"net"
+	"github.com/leros1337/silo/agent/internal/listener"
+	"github.com/leros1337/silo/proto/go/proto"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -163,6 +164,7 @@ func TestStatusAndUnpair(t *testing.T) {
 	cfg.IdentityStore = "file"
 	cfg.ListenAddr, cfg.Port = "127.0.0.1", 1 // nothing listening: health check fails fast
 	cfg.SocketPath = filepath.Join(home, "none.sock")
+	cfg.PipeName = `\\.\pipe\silo-test-none-` + proto.RandomID()
 	if err := config.Save(home, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -315,10 +317,11 @@ func TestStatusShowsLiveEndpointsFromRunningDaemon(t *testing.T) {
 	defer os.RemoveAll(sockDir)
 	cfg, _ := config.Load(home)
 	cfg.SocketPath = filepath.Join(sockDir, "a.sock")
+	cfg.PipeName = `\\.\pipe\silo-test-live-` + proto.RandomID()
 	cfg.ListenAddr, cfg.Port = "127.0.0.1", 1
 	_ = config.Save(home, cfg)
-	// Something answering on the agent socket, as a running daemon would.
-	l, err := net.Listen("unix", cfg.SocketPath)
+	// Something answering on the agent socket (pipe on Windows), as a running daemon would.
+	l, err := listener.Listen(cfg.AgentAddress())
 	if err != nil {
 		t.Fatal(err)
 	}

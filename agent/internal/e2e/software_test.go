@@ -68,6 +68,7 @@ func TestSoftwareKeys(t *testing.T) {
 // TestSSHKeygenWithSoftwareEd25519: real OpenSSH tooling signs and verifies
 // through the agent with an Ed25519 software key.
 func TestSSHKeygenWithSoftwareEd25519(t *testing.T) {
+	skipOpenSSHOnWindows(t)
 	keygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
 		t.Skip("ssh-keygen not on PATH")

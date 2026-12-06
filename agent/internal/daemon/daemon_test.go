@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"github.com/leros1337/silo/proto/go/proto"
 	"net"
 	"net/netip"
 	"os"
@@ -70,7 +71,7 @@ func TestSecondInstanceReportsAlreadyRunning(t *testing.T) {
 	l.Close()
 	cfg := config.Defaults()
 	cfg.ListenAddr, cfg.Port = "127.0.0.1", port
-	cfg.SocketPath = filepath.Join(dir, "a.sock")
+	cfg.SocketPath, cfg.PipeName = filepath.Join(dir, "a.sock"), testPipe(t)
 	id, _, _ := config.LoadOrCreateIdentity(filepath.Join(dir, "identity.json"))
 
 	first, err := New(Options{Dir: dir, Config: cfg, Identity: id})
@@ -87,4 +88,11 @@ func TestSecondInstanceReportsAlreadyRunning(t *testing.T) {
 	if !errors.Is(err, listener.ErrInUse) {
 		t.Fatalf("got %v", err)
 	}
+}
+
+// testPipe is a per-test Windows pipe name (unused elsewhere), so daemons in
+// different tests and packages never collide on the default pipe.
+func testPipe(t *testing.T) string {
+	t.Helper()
+	return `\\.\pipe\silo-test-` + proto.RandomID()
 }

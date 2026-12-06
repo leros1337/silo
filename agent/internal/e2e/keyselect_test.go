@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"github.com/leros1337/silo/agent/internal/listener"
 	"net"
 	"os"
 	"os/exec"
@@ -174,7 +175,7 @@ func (r *keyRig) blob(name string) []byte { return r.keys[name].Blob() }
 
 // loginXCrypto logs in with the x/crypto client using the agent.
 func (r *keyRig) loginXCrypto(s *sshServer) error {
-	c, err := net.Dial("unix", r.sock)
+	c, err := listener.Dial(r.sock, 5*time.Second)
 	if err != nil {
 		return err
 	}
@@ -198,6 +199,7 @@ func (r *keyRig) loginXCrypto(s *sshServer) error {
 // loginOpenSSH runs the real ssh binary against the test server.
 func (r *keyRig) loginOpenSSH(t *testing.T, s *sshServer, extra ...string) ([]byte, error) {
 	t.Helper()
+	skipOpenSSHOnWindows(t)
 	sshBin, err := exec.LookPath("ssh")
 	if err != nil {
 		t.Skip("ssh not on PATH")
@@ -264,10 +266,7 @@ func TestKeySelectionAcceptedFirst(t *testing.T) {
 func TestKeySelectionListOrder(t *testing.T) {
 	r := newKeyRig(t, "first", "second", "third")
 	listNames := func() []string {
-		c, err := net.Dial("unix", r.sock)
-		if err != nil {
-			t.Fatal(err)
-		}
+		c := dialAgent(t, r.sock)
 		defer c.Close()
 		keys, err := agent.NewClient(c).List()
 		if err != nil {

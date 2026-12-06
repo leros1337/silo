@@ -1,10 +1,12 @@
 package fsutil
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestWriteFileAtomic(t *testing.T) {
@@ -41,19 +43,23 @@ func TestWipeAndRemove(t *testing.T) {
 	if err := os.WriteFile(p, []byte("top secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Keep a second handle to the same inode to observe the overwrite.
-	f, err := os.Open(p)
-	if err != nil {
-		t.Fatal(err)
+	// Keep a second handle to the same inode to observe the overwrite. Not on
+	// Windows: there an open handle (without FILE_SHARE_DELETE) blocks removal.
+	var f *os.File
+	if runtime.GOOS != "windows" {
+		var err error
+		if f, err = os.Open(p); err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
 	}
-	defer f.Close()
 	if err := WipeAndRemove(p); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(p); !os.IsNotExist(err) {
 		t.Fatal("file still exists")
 	}
-	if runtime.GOOS != "windows" {
+	if f != nil {
 		buf := make([]byte, 10)
 		n, _ := f.ReadAt(buf, 0)
 		for _, b := range buf[:n] {
@@ -64,5 +70,29 @@ func TestWipeAndRemove(t *testing.T) {
 	}
 	if err := WipeAndRemove(p); err == nil {
 		t.Fatal("missing file should be an error")
+	}
+}
+
+func TestRetryRidesOutTransientErrors(t *testing.T) {
+	busy := errors.New("sharing violation")
+	isBusy := func(err error) bool { return errors.Is(err, busy) }
+	n := 0
+	if err := retryWith(func() error {
+		n++
+		if n < 4 {
+			return busy
+		}
+		return nil
+	}, isBusy, time.Second); err != nil || n != 4 {
+		t.Fatalf("err=%v attempts=%d", err, n)
+	}
+	other := errors.New("not found")
+	n = 0
+	if err := retryWith(func() error { n++; return other }, isBusy, time.Second); err != other || n != 1 {
+		t.Fatalf("non-transient error must not be retried: err=%v attempts=%d", err, n)
+	}
+	start := time.Now()
+	if err := retryWith(func() error { return busy }, isBusy, 30*time.Millisecond); err != busy || time.Since(start) > time.Second {
+		t.Fatalf("budget: err=%v after %v", err, time.Since(start))
 	}
 }
