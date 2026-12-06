@@ -97,7 +97,7 @@ jobs:
     name: Test (${{ matrix.os }})
     needs: prepare
     strategy:
-      fail-fast: true
+      fail-fast: false # report every OS
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
