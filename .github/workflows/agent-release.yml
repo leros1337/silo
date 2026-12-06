@@ -214,6 +214,17 @@ jobs:
           security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/cert.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpw" "$kc" > /dev/null
+          # codesign resolves the identity through the user search list, even
+          # with --keychain: put the temporary keychain first and make it default.
+          kcs=()
+          while IFS= read -r k; do [ -n "$k" ] && kcs+=("$k"); done < <(security list-keychains -d user | xargs -n1)
+          security list-keychains -d user -s "$kc" "${kcs[@]}"
+          security default-keychain -d user -s "$kc"
+          # Only the count is printed (the identity name is a person's name).
+          security find-identity -v -p codesigning "$kc" | tail -1
+          if ! security find-identity -v -p codesigning "$kc" | grep -q '1 valid identities found'; then
+            echo "::error::the imported p12 holds no valid Developer ID identity"; exit 1
+          fi
           echo "KEYCHAIN=$kc" >> "$GITHUB_ENV"
 
       - name: Sign
