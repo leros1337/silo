@@ -36,6 +36,7 @@ commands:
   unpair    remove a paired phone: unpair <phone id or name>
   service   start at login: service install [--set-env] | uninstall | status | restart
   update    install the latest signed release (Linux; --check reports on any OS)
+  ssh-config  point ~/.ssh/config at the agent: ssh-config install [--host P]... | uninstall | status
   version   print the version
 
 --home overrides the config directory (also $SILO_HOME).
@@ -90,7 +91,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 	cmds := map[string]func(*env, []string) error{
 		"init": cmdInit, "run": cmdRun, "pair": cmdPair, "status": cmdStatus,
 		"keys": cmdKeys, "unpair": cmdUnpair, "version": cmdVersion, "service": cmdService,
-		"update": cmdUpdate,
+		"update": cmdUpdate, "ssh-config": cmdSSHConfig,
 	}
 	cmd, ok := cmds[rest[0]]
 	if !ok {

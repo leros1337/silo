@@ -406,7 +406,8 @@ func renderKeys(w io.Writer, phones []store.Phone, email, only string, cfg confi
 		p("   \"OpenSSH Authentication Agent\" service, so no SSH_AUTH_SOCK is needed)\n")
 	} else {
 		p("  export SSH_AUTH_SOCK=%q   # add to ~/.zshrc or ~/.bashrc\n", cfg.SocketPath)
-		p("\n  or per host in ~/.ssh/config:\n\n    Host *\n      IdentityAgent %q\n", cfg.SocketPath)
+		p("\n  or let silo-agent add IdentityAgent to ~/.ssh/config (ssh and git over SSH;\n")
+		p("  commit signing still needs SSH_AUTH_SOCK):\n\n    silo-agent ssh-config install [--host github.com]\n")
 	}
 	return nil
 }
