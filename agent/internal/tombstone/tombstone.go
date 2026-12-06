@@ -85,6 +85,11 @@ func (s *Store) List() ([]Tombstone, error) {
 func (s *Store) Put(t Tombstone) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := fsutil.Lock(s.Path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	ts, err := s.read()
 	if err != nil {
 		return err
@@ -101,6 +106,11 @@ func (s *Store) Put(t Tombstone) error {
 func (s *Store) Remove(phoneID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := fsutil.Lock(s.Path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	ts, err := s.read()
 	if err != nil {
 		return err

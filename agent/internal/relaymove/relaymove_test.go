@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -238,5 +240,47 @@ func TestCompleteIfMovedIgnoresUpdatesFromBeforeTheMove(t *testing.T) {
 	noGrant.Grant = nil
 	if ok, _ := moves.CompleteIfMoved(noGrant); !ok {
 		t.Fatal("no grant (cannot notify yet / no relay) completes the move")
+	}
+}
+
+// A fast phone answers (phone_update -> Complete) while the push call is
+// still returning; the move must not be resurrected as pending afterwards.
+func TestPhoneAnsweringDuringThePushCompletesTheMove(t *testing.T) {
+	desk, _ := proto.GenerateIdentity()
+	a := newPhone(t, "a", desk, true)
+	moves := &Store{Path: filepath.Join(t.TempDir(), "m.json")}
+	push := func(_ context.Context, _ string, p store.Phone, _ *proto.Envelope) error {
+		if ok, _ := moves.Complete(p.ID); !ok {
+			t.Error("the move must be recorded before the push, so the phone's answer finds it")
+		}
+		return nil
+	}
+	res, err := Start(context.Background(), desk, []store.Phone{a.rec}, moves, "https://old", "https://new", msg.Reply{}, push, now)
+	if err != nil || res[0].Outcome != Pushed {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if l, _ := moves.List(); len(l) != 0 {
+		t.Fatalf("completed move came back: %+v", l)
+	}
+}
+
+// Separate Store instances stand in for separate processes (the CLI and the
+// daemon): their read-modify-writes must not lose each other's moves.
+func TestConcurrentWritersFromSeparateStores(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "m.json")
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s := &Store{Path: path}
+			if err := s.Put(Move{PhoneID: fmt.Sprintf("p%02d", i), Via: "https://old"}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if l, _ := (&Store{Path: path}).List(); len(l) != 16 {
+		t.Fatalf("lost updates: %d of 16 moves stored", len(l))
 	}
 }

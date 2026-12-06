@@ -199,6 +199,11 @@ func (s *Store) FindKey(blob []byte) (Phone, Key, bool) {
 func (s *Store) Put(p Phone) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := fsutil.Lock(s.path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	s.refreshLocked()
 	next := slices.Clone(s.phones)
 	i := slices.IndexFunc(next, func(q Phone) bool { return q.ID == p.ID })
@@ -214,6 +219,11 @@ func (s *Store) Put(p Phone) error {
 func (s *Store) Remove(id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := fsutil.Lock(s.path)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	s.refreshLocked()
 	next := slices.DeleteFunc(slices.Clone(s.phones), func(q Phone) bool { return q.ID == id })
 	if len(next) == len(s.phones) {

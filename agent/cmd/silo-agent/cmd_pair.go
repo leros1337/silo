@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/leros1337/silo/agent/internal/fsutil"
 	"io"
 	"net/http"
 	"os"
@@ -59,7 +60,7 @@ func cmdPair(e *env, args []string) error {
 	if err := pairing.WriteSession(path, sess); err != nil {
 		return err
 	}
-	defer os.Remove(path)
+	defer func() { _ = fsutil.Remove(path) }()
 
 	// One endpoint keeps the QR small; the phone gets the live list with every request.
 	payload := pairing.Payload(id, cfg.Name, runtime.GOOS, pairing.QREndpoints(in.Endpoints), cfg.RelayURL, secret, sess.Exp)

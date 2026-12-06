@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
 	"slices"
 	"sync"
 	"time"
@@ -78,10 +77,7 @@ func (s *Store) read() ([]Move, error) {
 
 func (s *Store) write(ms []Move) error {
 	if len(ms) == 0 {
-		if err := os.Remove(s.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
+		return fsutil.Remove(s.Path)
 	}
 	raw, err := json.MarshalIndent(file{Moves: ms}, "", "  ")
 	if err != nil {
@@ -114,6 +110,11 @@ func (s *Store) Get(phoneID string) (Move, bool, error) {
 func (s *Store) Put(m Move) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := fsutil.Lock(s.Path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	ms, err := s.read()
 	if err != nil {
 		return err
@@ -137,6 +138,11 @@ func (s *Store) Remove(phoneID string) error {
 func (s *Store) Complete(phoneID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	unlock, err := fsutil.Lock(s.Path)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	ms, err := s.read()
 	if err != nil {
 		return false, err
@@ -211,29 +217,60 @@ type Result struct {
 	Err     error
 }
 
+// update changes a phone's move in place, only if it still exists (the
+// phone's phone_update may have completed it meanwhile).
+func (s *Store) update(phoneID string, change func(*Move)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	unlock, err := fsutil.Lock(s.Path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	ms, err := s.read()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(ms, func(x Move) bool { return x.PhoneID == phoneID })
+	if i < 0 {
+		return nil
+	}
+	change(&ms[i])
+	return s.write(ms)
+}
+
 // attempt pushes one freshly sealed relay_update and records the result.
+// The move is stored before the push: a fast phone can answer with its
+// phone_update (which completes the move) before the push call returns, and
+// that answer must find the move and must not be undone afterwards.
 func attempt(ctx context.Context, id *proto.Identity, moves *Store, m Move, reply msg.Reply, push PushFunc, now time.Time) (Outcome, error) {
 	env, err := Seal(id, m, reply, now)
 	if err != nil {
 		_ = moves.Remove(m.PhoneID)
 		return NeedsRepair, err
 	}
+	if err := moves.Put(m); err != nil {
+		return Pending, err
+	}
 	err = push(ctx, m.Via, m.phone(), env)
 	switch {
 	case err == nil && m.To == "":
 		return Done, moves.Remove(m.PhoneID)
 	case err == nil:
-		m.Pushed, m.LastError = true, ""
-		m.Attempts++
-		return Pushed, moves.Put(m)
+		return Pushed, moves.update(m.PhoneID, func(x *Move) {
+			x.Pushed, x.LastError = true, ""
+			x.Attempts++
+		})
 	case Final(err):
 		_ = moves.Remove(m.PhoneID)
 		return NeedsRepair, err
 	}
-	m.Attempts++
-	m.LastError = err.Error()
-	if perr := moves.Put(m); perr != nil {
-		return Pending, perr
+	reason := err.Error()
+	if uerr := moves.update(m.PhoneID, func(x *Move) {
+		x.Attempts++
+		x.LastError = reason
+	}); uerr != nil {
+		return Pending, uerr
 	}
 	return Pending, err
 }

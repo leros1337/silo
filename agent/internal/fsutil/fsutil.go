@@ -2,6 +2,8 @@
 package fsutil
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -41,6 +43,17 @@ func ReadFile(path string) ([]byte, error) {
 		return err
 	})
 	return raw, err
+}
+
+// Remove deletes path; a missing file is not an error. On Windows it rides
+// out another process briefly holding the file open (e.g. the daemon reading
+// pairing.json while `silo-agent pair` cleans up).
+func Remove(path string) error {
+	err := retry(func() error { return os.Remove(path) })
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // WriteFileAtomic writes data to a temp file in the same directory and renames
@@ -108,5 +121,5 @@ func WipeAndRemove(path string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Remove(path)
+	return Remove(path)
 }

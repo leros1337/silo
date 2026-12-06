@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -151,5 +152,30 @@ func TestMigrationDropsAPNsFields(t *testing.T) {
 	raw, _ := os.ReadFile(path)
 	if strings.Contains(string(raw), "apns") || strings.Contains(string(raw), "deadbeef") {
 		t.Fatalf("old fields still on disk: %s", raw)
+	}
+}
+
+// Separate Store instances stand in for the daemon and the CLI.
+func TestConcurrentWritersFromSeparateStores(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "phones.json")
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s, err := Open(path)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if err := s.Put(Phone{ID: fmt.Sprintf("p%02d", i), Name: "x"}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	s, _ := Open(path)
+	if n := len(s.Phones()); n != 16 {
+		t.Fatalf("lost updates: %d of 16 phones stored", n)
 	}
 }

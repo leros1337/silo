@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/leros1337/silo/agent/internal/fsutil"
 	"io"
 	"os"
 	"path/filepath"
@@ -244,7 +245,9 @@ func TestCoordinatorTimeout(t *testing.T) {
 func TestCoordinatorAbortedSession(t *testing.T) {
 	r := newCoord(t, 5*time.Second)
 	w, _ := r.c.Propose(r.secret, candidate("a"), t0)
-	_ = os.Remove(r.path) // the pair CLI was interrupted
+	if err := fsutil.Remove(r.path); err != nil { // the pair CLI was interrupted
+		t.Fatal(err)
+	}
 	if o := r.wait(t, w); o != OutcomeDeclined {
 		t.Fatalf("outcome %s", o)
 	}

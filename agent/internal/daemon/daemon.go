@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/leros1337/silo/agent/internal/fsutil"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -671,7 +672,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.running = true
 	d.stateMu.Unlock()
 	d.saveState(d.inboxes.Endpoints())
-	defer os.Remove(d.paths.State())
+	defer func() { _ = fsutil.Remove(d.paths.State()) }()
 
 	wg.Add(1)
 	go func() {

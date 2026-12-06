@@ -96,3 +96,17 @@ func TestRetryRidesOutTransientErrors(t *testing.T) {
 		t.Fatalf("budget: err=%v after %v", err, time.Since(start))
 	}
 }
+
+func TestRemove(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f")
+	_ = os.WriteFile(p, []byte("x"), 0o600)
+	if err := Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("still there")
+	}
+	if err := Remove(p); err != nil {
+		t.Fatalf("missing file: %v", err)
+	}
+}
