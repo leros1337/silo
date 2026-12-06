@@ -37,11 +37,11 @@ ssh / git ─► silo-agent ──(1) push, E2E encrypted──► relay ─► 
 | Dir | What | Stack |
 |---|---|---|
 | `proto/` | Wire protocol spec ([`PROTOCOL.md`](proto/PROTOCOL.md)) and cross-language test vectors | — |
-| `proto/go/` | Shared Go module: envelopes, SSH encodings, relay API, conformance suite (`relaytest`) | Go 1.27 |
-| `agent/` | Desktop agent + CLI (`silo-agent`) for macOS, Windows and Linux; fake phone and fake relay for development | Go 1.27 |
+| `proto/go/` | Shared Go module: envelopes, SSH encodings, relay API, conformance suite (`relaytest`) | Go 1.27.4 |
+| `agent/` | Desktop agent + CLI (`silo-agent`) for macOS, Windows and Linux; fake phone and fake relay for development | Go 1.27.4 |
 | `ios/` | iPhone app, Notification Service Extension, `SiloKit` package, Icon Composer app icon | Swift 6, iOS 18+ |
 | `relay/` | Public relay at `https://silo-relay.neechan.pro` | Cloudflare Workers + Durable Objects, TypeScript |
-| `relayd/` | Self-hostable relay (single static binary, Docker, systemd) | Go 1.27 |
+| `relayd/` | Self-hostable relay (single static binary, Docker, systemd) | Go 1.27.4 |
 
 Both relays pass the same black-box conformance suite (`proto/go/relaytest`).
 
@@ -72,7 +72,7 @@ Details and the threat analysis behind these choices are in [`proto/PROTOCOL.md`
 ## Relays
 
 - **Public relay:** `https://silo-relay.neechan.pro` is the default for `silo-agent init`. It stores only phone push registrations (deleted after 180 days without use) and holds large encrypted requests for at most 120 s.
-- **Self-hosted:** run `relayd` and point desktops at it with `silo-agent init --relay https://relay.example.com`. The phone picks the relay up from the pairing QR code. Push modes:
+- **Self-hosted:** run `relayd` and point desktops at it with `silo-agent init --relay https://relay.example.com` (or, once paired, `silo-agent relay set https://relay.example.com`, which moves the phones too). The phone picks the relay up from the pairing QR code. Push modes:
   - `upstream`: use the official app. Your relay forwards only the wake-up push to the public relay.
   - `direct`: use your own app build and APNs key.
   - `none`: no notifications.

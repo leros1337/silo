@@ -4,14 +4,52 @@ The desktop half of Silo: an OpenSSH agent (macOS, Windows, Linux) whose keys
 live in an iPhone Secure Enclave. Every sign request is end-to-end encrypted
 and sent to the phone for approval. The wire protocol is `../proto/PROTOCOL.md`.
 
+## Install
+
+| | install | update | uninstall |
+|---|---|---|---|
+| macOS, Linux (Homebrew) | `brew install leros1337/tap/silo-agent` | `brew upgrade silo-agent`, then `silo-agent service restart` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `brew uninstall silo-agent` |
+| Windows | `winget install leros1337.SiloAgent` | `silo-agent service uninstall`, `winget upgrade leros1337.SiloAgent`, `silo-agent service install` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `winget uninstall leros1337.SiloAgent` |
+| Linux (tarball) | extract `silo-agent` from the release into `~/.local/bin` | `silo-agent update` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, delete the binary |
+
+Run `service uninstall` before removing the package: neither Homebrew
+formulae nor winget portable packages can run cleanup, so the LaunchAgent,
+systemd unit or Run value would stay behind pointing at a missing file.
+Uninstalling keeps the config directory (identity, paired phones); delete it
+to forget the pairing.
+
+### `silo-agent update` (Linux)
+
+```sh
+silo-agent update --check      # any OS: installed vs latest release
+silo-agent update              # asks, downloads, verifies, replaces, restarts the systemd unit
+silo-agent update --yes --version 1.2.3 [--force]   # pin a version; --force allows a downgrade
+```
+
+It picks the newest `agent/v*` GitHub release (prereleases only with
+`--pre`), downloads `checksums.txt`, `checksums.txt.sig` and the archive for
+this architecture, and refuses to continue unless the signature verifies
+against an ed25519 key compiled into the running binary and the archive
+matches its checksum. The new binary is written next to the old one, must
+answer `version` with the expected version, and then atomically replaces it.
+If the systemd user unit from `service install` exists, it is restarted;
+otherwise restart `silo-agent run` yourself. It refuses to touch binaries
+owned by Homebrew or Nix, development builds (without `--force`), and needs
+write access to the binary's directory (`sudo silo-agent update` for
+`/usr/local/bin`; then run `silo-agent service restart` as your user). On
+macOS and Windows it points at `brew` / `winget`. Release provenance can also
+be checked by hand: see `RELEASING.md`.
+
 ## Use
 
 ```sh
 silo-agent init                    # relay defaults to https://silo-relay.neechan.pro (--relay URL|off)
 silo-agent service install [--set-env]                           # start at login (or run `silo-agent run` yourself)
 silo-agent pair                                                  # scan the QR, then confirm the code on both screens
+silo-agent ssh-config install [--host github.com]                # optional: IdentityAgent in ~/.ssh/config
 silo-agent keys --email you@example.com                          # public keys + git / SSH_AUTH_SOCK setup
 silo-agent status
+silo-agent relay set https://relay.example.com|off               # move desktop + phones to another relay (no re-pairing)
 ```
 
 Config lives in `~/Library/Application Support/silo` (macOS), `%AppData%\silo`
@@ -42,8 +80,70 @@ revokes the desktop, pushes fail with "push grant rejected (re-pair or open
 Silo on the phone)". Records written by older agents are migrated on load:
 the stored APNs token is dropped.
 
+#### Changing relays
+
+```sh
+silo-agent relay set https://relay.example.com   # or: silo-agent relay set off
+```
+
+`relay set` moves this desktop **and its phones** without re-pairing
+(PROTOCOL.md §4.6). It checks the new relay's `/v1/info` (refuses an
+unreachable one unless `--force`), saves it, and pushes a `relay_update` to
+every phone with a push grant **through the old relay**, then restarts the
+agent service (`--no-restart` to skip). Each phone, the next time Silo runs,
+registers at the new relay, sends a fresh grant in a `phone_update`, and
+unregisters from the old relay once no other desktop uses it.
+
+- `status` lists phones still moving: "told; waiting for it to confirm"
+  (open Silo on the phone) or "not told yet" (the old relay didn't take the
+  push; the agent retries at startup, on reconnect and every 15 minutes, for
+  7 days, re-sealing each attempt). A phone that sends a `phone_update` with
+  its old grant (e.g. after adding a key) does not count as moved.
+- Phones without a grant, or that the old relay reports as gone
+  (404/403/410), can't be told: `relay set` says so, and they must be paired
+  again.
+- `relay set off`: the phones are told and leave the old relay; without a
+  relay, requests reach a phone over Tailscale only while Silo is open on it.
+- `init --relay` still changes only this desktop; with paired phones it
+  warns and names them, because they can't be woken through the new relay.
+- On the phone, Settings › Relays lists every relay it is registered at and
+  which desktops use it. Silo unregisters from relays no desktop uses on its
+  own; "Forget" does it by hand (and unpairs the desktops still on it).
+
 Only one agent runs per socket or pipe. A second `run` exits with
 "silo-agent already running" and never removes a live socket.
+
+### ssh config
+
+`silo-agent ssh-config install` points OpenSSH at the agent through
+`~/.ssh/config` instead of `SSH_AUTH_SOCK`, so it also works in shells and
+apps that never see your profile. It writes one marked block at the **top**
+of the file (ssh keeps the first value it finds for each option):
+
+```
+# >>> silo-agent >>> (managed by `silo-agent ssh-config`; edits inside are replaced)
+Host *
+    IdentityAgent "/Users/you/.silo/agent.sock"
+# <<< silo-agent <<<
+```
+
+- `--host PATTERN` (repeatable) limits it, e.g. `--host github.com --host '*.corp'`;
+  the block then ends with `Host *` so your own global lines below keep applying
+  to every host. Running `install` again replaces the block.
+- Everything outside the markers is left as it was. The previous file is kept
+  as `config.silo-backup`, the file mode is kept, a symlinked config (dotfile
+  managers) is edited in place, and a missing `~/.ssh` / `config` is created
+  0700 / 0600. A start marker without its end marker is refused, not "fixed".
+- `install` and `status` list other `IdentityAgent` lines (1Password,
+  Secretive, …) that the block now overrides; `status` also flags a block
+  whose socket path no longer matches `config.json`.
+- `uninstall` removes only the block.
+- Windows writes the pipe as `//./pipe/silo-ssh-agent` (no backslash
+  escaping). Git for Windows ships its own ssh, which ignores that config and
+  cannot use named pipes: set `core.sshCommand` to
+  `C:/Windows/System32/OpenSSH/ssh.exe`.
+- **Commit signing** (`git commit -S`, `ssh-keygen -Y sign`) does not read
+  ssh config; it still needs `SSH_AUTH_SOCK` (see `silo-agent keys`).
 
 ### Pairing
 
@@ -150,7 +250,10 @@ uses `identity.json`, and refuses to create a new identity unless
 ### Start at login
 
 `silo-agent service install|uninstall|status|restart`. Run it from the
-installed binary, not `go run`.
+installed binary, not `go run`. Running `install` again (new flags, new
+binary) replaces the running agent. A Homebrew install is registered through
+its stable `$(brew --prefix)/opt/silo-agent/bin/silo-agent` path, not the
+versioned Cellar directory that `brew upgrade` deletes.
 
 - **macOS:** LaunchAgent `~/Library/LaunchAgents/pro.neechan.silo.agent.plist`
   (restarted on crash). Logs go to `~/Library/Logs/silo/agent.log`.
@@ -164,6 +267,39 @@ installed binary, not `go run`.
   `silo-agentw.exe` the console binary is used and a window stays open.
 - **Linux:** systemd user unit `~/.config/systemd/user/silo-agent.service`
   (`Restart=on-failure`); logs via `journalctl --user -u silo-agent`.
+
+Caveats per OS:
+
+- **macOS:** `bootstrap` needs the GUI session (`gui/<uid>`): over SSH
+  without a console login it fails. On macOS 13+ the user can switch the agent
+  off under System Settings › General › Login Items & Extensions ("Allow in the
+  Background"); `bootstrap` then keeps failing with an I/O error, and the
+  install error says where to look. macOS shows a "Background Items Added"
+  notice on install. Ad-hoc-signed builds appear as an unidentified developer
+  there, and the Keychain asks for access again after each upgrade
+  (Developer ID builds do neither; see `RELEASING.md`). Before
+  `brew uninstall`, run `service uninstall`, or launchd keeps trying to start
+  a missing binary.
+- **Windows:** the Run value starts the agent at the next sign-in only for
+  this user, and only from a path that stays put (the winget package folder
+  does). Task Manager › Startup apps (or Settings › Apps › Startup) can
+  disable it without deleting it; `service status` and `install` report that,
+  and it must be re-enabled there. A running `silo-agentw.exe` locks its
+  folder, so stop the agent before `winget upgrade`. The built-in "OpenSSH
+  Authentication Agent" service owns `\\.\pipe\openssh-ssh-agent`; Silo uses its
+  own pipe unless you set `pipe_name`, and `--set-env` points `SSH_AUTH_SOCK`
+  at it (Windows' `ssh.exe` honours that variable).
+- **Linux:** a systemd user unit starts with your first login session and
+  stops with the last one. For an always-on agent (headless box, reached over
+  SSH) run `loginctl enable-linger $USER`. Without a user manager (SSH login
+  without lingering, WSL without systemd, containers) or without systemd at all
+  (Alpine/OpenRC, Void/runit), `install` fails with a hint; start
+  `silo-agent run --log-file …` from your session's autostart instead.
+  `--set-env` is not automated: export `SSH_AUTH_SOCK` in your shell profile,
+  or put `SSH_AUTH_SOCK=<socket>` in `~/.config/environment.d/silo.conf` for
+  graphical sessions. GNOME's `gcr-ssh-agent` / gnome-keyring may set
+  `SSH_AUTH_SOCK` to their own socket and override it
+  (`systemctl --user disable --now gcr-ssh-agent.socket`).
 
 `run --log-file PATH` writes logs to a 0600 file, rotated at 5 MiB with one
 `.1` backup.
@@ -287,6 +423,7 @@ The state file holds private keys in plain JSON, so use it for development only.
 make test               # go test -race ./...: includes in-process e2e tests and, if present, ssh-keygen -Y sign/verify
 make lint               # go vet + staticcheck
 make all                # dist/{darwin,windows,linux}-{arm64,amd64}; Windows gets silo-agent.exe + silo-agentw.exe
+make linux-amd64 VERSION=1.2.3   # one target, as CI builds it (RELEASING.md)
 SILO_KEYCHAIN_TEST=1 go test ./internal/secretstore -run Keychain -v   # real login Keychain, opt-in, cleans up
 ```
 

@@ -124,14 +124,16 @@ limits.
 
 ## Configuring clients
 
-- **Desktop**: `silo-agent init --relay https://relay.example.com`, then pair
-  the phone (again). The relay URL travels in the pairing QR code.
-  `--relay off` disables relaying (direct Tailscale only).
+- **Desktop**: new setup: `silo-agent init --relay https://relay.example.com`,
+  then pair (the relay URL travels in the pairing QR code). Already paired:
+  `silo-agent relay set https://relay.example.com` moves the desktop and its
+  phones without re-pairing (`relay set off` for direct Tailscale only).
 - **Phone**: nothing to configure. It registers with the relay from each
   desktop's pairing data, and shows that relay (read-only, with its
   `/v1/info`) on the desktop's detail screen. The relay is the desktop's
-  choice, because the desktop is the one that pushes through it. To move a
-  desktop to another relay, run `silo-agent init --relay …` and re-pair.
+  choice, because the desktop is the one that pushes through it. After a
+  `relay set`, the phone registers at the new relay the next time Silo runs
+  and unregisters from relays no desktop uses (Settings › Relays).
 - If you run `direct` with your own app build, the phone warns when the
   relay's `apns_topics` don't include its bundle id (it then can't be woken).
 
