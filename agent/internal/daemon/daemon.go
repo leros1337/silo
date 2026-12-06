@@ -521,11 +521,18 @@ func (d *Daemon) pushFetch(ctx context.Context, p store.Phone, env *proto.Envelo
 			return fmt.Errorf("silo: request too large for a push and nowhere for the phone to fetch it: %w", stashErr)
 		}
 	}
-	f := msg.Fetch{V: 1, From: d.id.ID(), To: env.To, ID: env.ID, Endpoints: eps, Relay: stashErr == nil}
+	// The fetch notice travels unencrypted through the relay and APNs, so it
+	// names this desktop's (Tailscale) endpoints only when the relay stash
+	// failed and the outbox is the phone's only way to get the request.
+	notice := []string{}
+	if stashErr != nil {
+		notice = eps
+	}
+	f := msg.Fetch{V: 1, From: d.id.ID(), To: env.To, ID: env.ID, Endpoints: notice, Relay: stashErr == nil}
 	if _, err := d.relay.PushFetch(ctx, p.ID, *p.Grant, f); err != nil {
 		return d.pushError(err)
 	}
-	d.log.Info("large sign request: sent fetch push", "req", env.ID, "endpoints", len(eps), "stashed", f.Relay)
+	d.log.Info("large sign request: sent fetch push", "req", env.ID, "endpoints", len(notice), "stashed", f.Relay)
 	return nil
 }
 

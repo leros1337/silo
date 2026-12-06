@@ -75,9 +75,14 @@ type Session struct {
 	ProposedAt int64        `json:"proposed_at,omitempty"`
 }
 
-// NewSession makes a fresh 32-byte secret and its pending session.
+// NewSession makes a fresh 16-byte secret for the pairing link (PROTOCOL.md
+// §5) and its pending session.
 func NewSession(now time.Time) ([]byte, Session) {
-	secret := proto.RandomSecret()
+	return NewSessionWithSecret(now, proto.RandomSecret()[:msg.PairSecretLen])
+}
+
+// NewSessionWithSecret builds the pending session for a given secret.
+func NewSessionWithSecret(now time.Time, secret []byte) ([]byte, Session) {
 	h := sha256.Sum256(secret)
 	return secret, Session{SecretHash: h[:], Created: now.Unix(), Exp: now.Add(TTL).Unix(), State: StatePending}
 }

@@ -206,8 +206,11 @@ func (e *env) startPairing() (msg.PairPayload, []byte) {
 	if err := pairing.WriteSession(config.Paths{Dir: e.dir}.Pairing(), s); err != nil {
 		e.t.Fatal(err)
 	}
-	payload := pairing.Payload(e.d.Identity(), "test-desktop", "darwin", e.d.Endpoints(), e.d.RelayURL(), secret, s.Exp)
-	u, _ := payload.URL()
+	payload := pairing.Payload(e.d.Identity(), "test-desktop", "darwin", pairing.QREndpoints(e.d.Endpoints()), e.d.RelayURL(), secret, s.Exp)
+	u, err := payload.URL()
+	if err != nil {
+		e.t.Fatal(err)
+	}
 	scanned, err := msg.ParsePairURL(u)
 	if err != nil {
 		e.t.Fatal(err)

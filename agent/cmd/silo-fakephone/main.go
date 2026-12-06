@@ -40,7 +40,7 @@ const usage = `usage: silo-fakephone [--state FILE] [--name NAME] <command> [fla
 
 commands:
   show                      print the phone id, its SSH public keys and paired desktops
-  pair <silo://pair?p=...>  pair with a desktop: register the push token at the relay
+  pair <silo://p/...>  pair with a desktop: register the push token at the relay
                             named in the QR (if any), then send pair_confirm with a grant
       --no-grant            pair without registering / granting push
   unpair <desktop id|name>  revoke the desktop's push grant at its relay, send it pair_revoke, forget it
@@ -182,7 +182,7 @@ func (c *cli) pair(args []string) error {
 		return err
 	}
 	if fl.NArg() != 1 {
-		return errors.New("usage: silo-fakephone pair [--no-grant] 'silo://pair?p=...'")
+		return errors.New("usage: silo-fakephone pair [--no-grant] 'silo://p/...'")
 	}
 	pl, err := msg.ParsePairURL(strings.TrimSpace(fl.Arg(0)))
 	if err != nil {

@@ -133,7 +133,7 @@ func TestUpstreamRelayGetsFetchPushesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	inline, fetches, at := r.counts()
-	if inline != 0 || fetches != 1 || len(at) != 1 || at[0] != r.inbox {
-		t.Fatalf("inline=%d fetches=%d via=%v", inline, fetches, at)
+	if inline != 0 || fetches != 1 || len(at) != 1 || !strings.Contains(at[0], "/stash/") {
+		t.Fatalf("inline=%d fetches=%d via=%v (want the relay stash)", inline, fetches, at)
 	}
 }

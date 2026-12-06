@@ -262,7 +262,7 @@ go run ./cmd/silo-agent run --log-level debug
 # 4. terminal C: pair, then hand the printed silo:// URL to the fake phone
 #    (it registers its push token at the relay from the QR and sends a grant; --no-grant to skip)
 go run ./cmd/silo-agent pair --no-qr          # answer y once the fake phone prints the same code
-go run ./cmd/silo-fakephone pair 'silo://pair?p=...'
+go run ./cmd/silo-fakephone pair 'silo://p/...'
 
 # 5. use it
 export SSH_AUTH_SOCK=/tmp/silo-dev/agent.sock

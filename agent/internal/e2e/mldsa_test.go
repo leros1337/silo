@@ -30,10 +30,11 @@ type relayed struct {
 	url     string
 	revokes int // pair_revoke pushes the phone received
 
-	mu        sync.Mutex
-	inline    int
-	fetches   int
-	fetchedAt []string // where each fetched envelope came from
+	mu              sync.Mutex
+	inline          int
+	fetches         int
+	fetchedAt       []string
+	noticeEndpoints [][]string // where each fetched envelope came from
 }
 
 func startRelayed(t *testing.T, mods ...func(*config.Config)) *relayed {
@@ -83,6 +84,7 @@ func startRelayedWith(t *testing.T, o fakerelay.Options, mods ...func(*config.Co
 	r.fr.OnFetch = func(_, _ string, f msg.Fetch) error {
 		r.mu.Lock()
 		r.fetches++
+		r.noticeEndpoints = append(r.noticeEndpoints, f.Endpoints)
 		r.mu.Unlock()
 		go func() {
 			resp, req, via, err := r.phone.HandleFetch(context.Background(), f)
@@ -131,7 +133,7 @@ func mldsaPub(t *testing.T, k *testphone.Key) ssh.PublicKey {
 	return pub
 }
 
-func TestMLDSASignViaOutboxFetch(t *testing.T) {
+func TestMLDSASignViaFetchUsesRelayStash(t *testing.T) {
 	r := startRelayed(t)
 	k, err := r.phone.AddMLDSAKey("PQ", msg.PolicyBiometry)
 	if err != nil {
@@ -160,8 +162,12 @@ func TestMLDSASignViaOutboxFetch(t *testing.T) {
 		t.Fatalf("x/crypto verify: %v", err)
 	}
 	inline, fetches, at := r.counts()
-	if inline != 0 || fetches != 1 || len(at) != 1 || at[0] != r.inbox {
-		t.Fatalf("inline=%d fetches=%d via=%v (want the outbox at %s)", inline, fetches, at, r.inbox)
+	if inline != 0 || fetches != 1 || len(at) != 1 || !strings.Contains(at[0], "/stash/") {
+		t.Fatalf("inline=%d fetches=%d via=%v (want the relay stash)", inline, fetches, at)
+	}
+	// The unencrypted fetch notice must not name this desktop's endpoints.
+	if eps := r.lastNoticeEndpoints(); len(eps) != 0 {
+		t.Fatalf("fetch notice leaked endpoints %v", eps)
 	}
 	// The outbox entry is gone with the request.
 	if r.d.Pending() != 0 {
@@ -261,5 +267,46 @@ func TestSSHKeygenMLDSA(t *testing.T) {
 	verify.Stdin = in
 	if out, err := verify.CombinedOutput(); err != nil {
 		t.Fatalf("verify: %v\n%s", err, out)
+	}
+}
+
+func (r *relayed) lastNoticeEndpoints() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.noticeEndpoints) == 0 {
+		return nil
+	}
+	return r.noticeEndpoints[len(r.noticeEndpoints)-1]
+}
+
+// TestFetchNoticeNamesEndpointsOnlyWhenStashFails: with the relay stash down,
+// the outbox is the phone's only way to get a large request, so then (and
+// only then) the notice carries the endpoints.
+func TestFetchNoticeNamesEndpointsOnlyWhenStashFails(t *testing.T) {
+	r := startRelayed(t)
+	k, err := r.phone.AddMLDSAKey("PQ", msg.PolicyBiometry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.pair()
+	r.connected(t)
+	r.fr.SetStashFailure(true)
+	c, closeFn := r.client()
+	defer closeFn()
+	pub := mldsaPub(t, k)
+	data := sshwire.UserAuthData(make([]byte, 32), "git", false, k.Blob(), nil)
+	sig, err := c.Sign(pub, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pub.Verify(data, sig); err != nil {
+		t.Fatal(err)
+	}
+	_, fetches, at := r.counts()
+	if fetches != 1 || len(at) != 1 || at[0] != r.inbox {
+		t.Fatalf("fetches=%d via=%v (want the outbox at %s)", fetches, at, r.inbox)
+	}
+	if eps := r.lastNoticeEndpoints(); len(eps) == 0 {
+		t.Fatal("notice must name the endpoints when the stash failed")
 	}
 }

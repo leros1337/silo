@@ -66,16 +66,17 @@ type Relay struct {
 	log  *slog.Logger
 	mux  *http.ServeMux
 
-	mu      sync.Mutex
-	allow   map[string]bool // private-mode desktop allowlist
-	phones  map[string]*registration
-	tokens  map[string]string // APNs token -> phone id
-	conns   map[string]*websocket.Conn
-	changed chan struct{} // closed and replaced on every connection change
-	pushes  int
-	stash   map[string][]stashEntry // desktop id -> entries, oldest first
-	offline map[string]bool         // desktops simulated as unreachable
-	pushErr func(kind proto.Kind) error
+	mu        sync.Mutex
+	allow     map[string]bool // private-mode desktop allowlist
+	phones    map[string]*registration
+	tokens    map[string]string // APNs token -> phone id
+	conns     map[string]*websocket.Conn
+	changed   chan struct{} // closed and replaced on every connection change
+	pushes    int
+	stash     map[string][]stashEntry // desktop id -> entries, oldest first
+	offline   map[string]bool         // desktops simulated as unreachable
+	stashFail bool                    // stash PUTs answer 503 (SetStashFailure)
+	pushErr   func(kind proto.Kind) error
 }
 
 // New creates a relay.
@@ -149,6 +150,13 @@ func (r *Relay) SetOffline(desktopID string, offline bool) {
 	if offline && c != nil {
 		_ = c.Close(websocket.StatusGoingAway, "offline")
 	}
+}
+
+// SetStashFailure makes stash PUTs fail with 503 (true) or work again (false).
+func (r *Relay) SetStashFailure(fail bool) {
+	r.mu.Lock()
+	r.stashFail = fail
+	r.mu.Unlock()
 }
 
 // Registered reports whether a phone has a registration.
@@ -466,6 +474,13 @@ func (r *Relay) stashPut(w http.ResponseWriter, req *http.Request) {
 	}
 	if dev != req.PathValue("id") {
 		fail(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	r.mu.Lock()
+	failing := r.stashFail
+	r.mu.Unlock()
+	if failing {
+		fail(w, http.StatusServiceUnavailable, "stash unavailable")
 		return
 	}
 	var env proto.Envelope

@@ -17,11 +17,14 @@ import (
 	"github.com/leros1337/silo/agent/internal/store"
 	"github.com/leros1337/silo/proto/go/msg"
 	"github.com/leros1337/silo/proto/go/sshwire"
+	"golang.org/x/term"
+	"os/exec"
 )
 
 func cmdPair(e *env, args []string) error {
 	fs := newFlags(e, "pair")
 	noQR := fs.Bool("no-qr", false, "print only the silo:// URL")
+	pngQR := fs.Bool("png", false, "open the QR code as an image with the Silo logo instead of drawing it in the terminal")
 	autoYes := fs.Bool("yes", false, "confirm the phone without asking (for scripts; prints a warning)")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -58,7 +61,8 @@ func cmdPair(e *env, args []string) error {
 	}
 	defer os.Remove(path)
 
-	payload := pairing.Payload(id, cfg.Name, runtime.GOOS, in.Endpoints, cfg.RelayURL, secret, sess.Exp)
+	// One endpoint keeps the QR small; the phone gets the live list with every request.
+	payload := pairing.Payload(id, cfg.Name, runtime.GOOS, pairing.QREndpoints(in.Endpoints), cfg.RelayURL, secret, sess.Exp)
 	link, err := payload.URL()
 	if err != nil {
 		return err
@@ -66,7 +70,21 @@ func cmdPair(e *env, args []string) error {
 	e.printf("Desktop %q, fingerprint %s\n", cfg.Name, msg.Fingerprint(id.SigPublic()))
 	e.printf("Check that your phone shows this fingerprint before you tap Pair.\n\n")
 	if !*noQR {
-		pairing.RenderQR(e.stdout, link)
+		if *pngQR {
+			file, err := showQRImage(link)
+			if err != nil {
+				fmt.Fprintf(e.stderr, "warning: could not show the QR image (%v); drawing it here instead\n", err)
+				pairing.RenderQR(e.stdout, link)
+			} else {
+				defer os.Remove(file)
+				e.printf("QR code image: %s\n\n", file)
+			}
+		} else {
+			pairing.RenderQR(e.stdout, link)
+			if !qrFitsTerminal(e, link) {
+				e.printf("(The QR code is wider than this terminal: widen it, or run `silo-agent pair --png` for an image.)\n")
+			}
+		}
 	}
 	e.printf("Scan with the Silo app on your iPhone, or open this link on it:\n\n%s\n\n", link)
 	e.printf("The code is single-use and expires at %s. Waiting for the phone… (Ctrl-C to cancel)\n\n",
@@ -139,4 +157,54 @@ func firstHealthy(ctx context.Context, endpoints []string, id string) (string, e
 		lastErr = fmt.Errorf("%s answered as a different desktop", ep)
 	}
 	return "", lastErr
+}
+
+// qrFitsTerminal reports whether the half-block QR for link fits the terminal
+// width. Unknown width (not a TTY) counts as fitting.
+func qrFitsTerminal(e *env, link string) bool {
+	if !e.isTTY {
+		return true
+	}
+	cols, _, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil || cols <= 0 {
+		return true
+	}
+	n, err := pairing.QRSize(link)
+	if err != nil {
+		return true
+	}
+	return pairing.QRFits(n, cols)
+}
+
+// showQRImage writes the QR as a PNG to a temp file and opens it (macOS:
+// Preview; Linux: xdg-open; Windows: the default viewer). It returns the path.
+func showQRImage(link string) (string, error) {
+	raw, err := pairing.QRPNG(link)
+	if err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp("", "silo-pair-*.png")
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return "", err
+	}
+	f.Close()
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", f.Name())
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", f.Name())
+	default:
+		cmd = exec.Command("xdg-open", f.Name())
+	}
+	if err := cmd.Start(); err != nil {
+		return f.Name(), nil // the path is printed; the user can open it
+	}
+	go func() { _ = cmd.Wait() }()
+	return f.Name(), nil
 }

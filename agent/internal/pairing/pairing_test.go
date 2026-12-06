@@ -27,7 +27,7 @@ func newSession(t *testing.T) (string, []byte) {
 	path := filepath.Join(t.TempDir(), "pairing.json")
 	secret, s := NewSession(t0)
 	raw, _ := json.Marshal(s)
-	if len(secret) != 32 || s.Exp != t0.Add(TTL).Unix() || s.State != StatePending || bytes.Contains(raw, secret) ||
+	if len(secret) != msg.PairSecretLen || s.Exp != t0.Add(TTL).Unix() || s.State != StatePending || bytes.Contains(raw, secret) ||
 		strings.Contains(string(raw), proto.EncodeB64(secret)) {
 		t.Fatalf("session %+v", s)
 	}
