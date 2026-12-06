@@ -9,7 +9,7 @@ and sent to the phone for approval. The wire protocol is `../proto/PROTOCOL.md`.
 | | install | update | uninstall |
 |---|---|---|---|
 | macOS, Linux (Homebrew) | `brew install leros1337/tap/silo-agent` | `brew upgrade silo-agent`, then `silo-agent service restart` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `brew uninstall silo-agent` |
-| Windows | `winget install leros1337.SiloAgent` | `silo-agent service uninstall`, `winget upgrade leros1337.SiloAgent`, `silo-agent service install` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `winget uninstall leros1337.SiloAgent` |
+| Windows | zip from [Releases](https://github.com/leros1337/silo/releases/latest) (soon: `winget install leros1337.SiloAgent`, under review) | `silo-agent service uninstall`, `winget upgrade leros1337.SiloAgent`, `silo-agent service install` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `winget uninstall leros1337.SiloAgent` |
 | Linux (tarball) | extract `silo-agent` from the release into `~/.local/bin` | `silo-agent update` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, delete the binary |
 
 Run `service uninstall` before removing the package: neither Homebrew

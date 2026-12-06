@@ -4,7 +4,13 @@
 
 <h1 align="center">Silo</h1>
 
-<p align="center">Your iPhone as a hardware SSH key.<br><sub>Status: <b>in development</b>, not released yet.</sub></p>
+<p align="center">Your iPhone as a hardware SSH key.<br><sub>Desktop agent: <a href="https://github.com/leros1337/silo/releases/latest"><b>released</b></a> · iPhone app: <b>in development</b> (closed beta)</sub></p>
+
+<p align="center">
+  <a href="https://github.com/leros1337/silo/releases/latest"><img alt="agent release" src="https://img.shields.io/github/v/release/leros1337/silo?style=flat-square&label=agent&filter=agent%2Fv*"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/license-MIT-3F5FD8?style=flat-square"></a>
+  <a href="https://silo.neechan.pro"><img alt="website" src="https://img.shields.io/badge/web-silo.neechan.pro-3F5FD8?style=flat-square"></a>
+</p>
 
 SSH keys are generated inside the iPhone's **Secure Enclave** and never leave
 it. Your Mac or PC runs `silo-agent`, which speaks the normal OpenSSH agent
@@ -13,6 +19,31 @@ the phone, which tells you what is being signed. You approve it with Face ID.
 
 Inspired by [Secretive](https://github.com/maxgoedjen/secretive) (MIT); parts of
 its SSH and Secure Enclave code are forked into `ios/SiloKit`.
+
+## Install the agent
+
+| | |
+|---|---|
+| **macOS, Linux** (Homebrew) | `brew install leros1337/tap/silo-agent` |
+| **Windows** | zip for x64 or ARM from [Releases](https://github.com/leros1337/silo/releases/latest) (winget `leros1337.SiloAgent` is under review) |
+| **Linux** (no Homebrew) | archive from [Releases](https://github.com/leros1337/silo/releases/latest); then `silo-agent update` keeps it current |
+
+```sh
+silo-agent init               # desktop identity and config (public relay by default)
+silo-agent service install    # start at login
+silo-agent pair               # scan the QR code with the Silo iPhone app
+silo-agent ssh-config install # optional: IdentityAgent in ~/.ssh/config
+```
+
+Pairing needs the iPhone app, which is in closed beta and not public yet. The
+full guide (updates, removal, Windows details) is at
+[silo.neechan.pro/en/install](https://silo.neechan.pro/en/install/), and every
+command is described in [`agent/README.md`](agent/README.md).
+
+Every release is signed and attested. Check a download with
+`gh attestation verify <file> --repo leros1337/silo --signer-workflow leros1337/silo/.github/workflows/agent-release.yml`
+and `gh release verify agent/v<version> --repo leros1337/silo`; `checksums.txt.sig`
+is what `silo-agent update` verifies. How releases are built: [`agent/RELEASING.md`](agent/RELEASING.md).
 
 ### Built for AI coding agents
 
