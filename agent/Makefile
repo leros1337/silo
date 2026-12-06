@@ -9,6 +9,8 @@ GO          ?= go
 STATICCHECK ?= staticcheck
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS     := -s -w -X main.version=$(VERSION)
+# -trimpath drops local paths so CI builds are reproducible and leak nothing.
+GOBUILD      = $(GO) build -trimpath
 DIST        := dist
 PKG         := ./cmd/silo-agent
 
@@ -20,7 +22,7 @@ all: darwin windows linux
 
 # Host build.
 build:
-	$(GO) build -ldflags '$(LDFLAGS)' -o $(DIST)/silo-agent $(PKG)
+	$(GOBUILD) -ldflags '$(LDFLAGS)' -o $(DIST)/silo-agent $(PKG)
 
 test:
 	$(GO) test -race ./...
@@ -31,16 +33,16 @@ lint:
 
 darwin: darwin-arm64 darwin-amd64
 darwin-%:
-	CGO_ENABLED=1 GOOS=darwin GOARCH=$* $(GO) build -ldflags '$(LDFLAGS)' -o $(DIST)/darwin-$*/silo-agent $(PKG)
+	CGO_ENABLED=1 GOOS=darwin GOARCH=$* $(GOBUILD) -ldflags '$(LDFLAGS)' -o $(DIST)/darwin-$*/silo-agent $(PKG)
 
 windows: windows-amd64 windows-arm64
 windows-%:
-	GOOS=windows GOARCH=$* $(GO) build -ldflags '$(LDFLAGS)' -o $(DIST)/windows-$*/silo-agent.exe $(PKG)
-	GOOS=windows GOARCH=$* $(GO) build -ldflags '$(LDFLAGS) -H=windowsgui' -o $(DIST)/windows-$*/silo-agentw.exe $(PKG)
+	CGO_ENABLED=0 GOOS=windows GOARCH=$* $(GOBUILD) -ldflags '$(LDFLAGS)' -o $(DIST)/windows-$*/silo-agent.exe $(PKG)
+	CGO_ENABLED=0 GOOS=windows GOARCH=$* $(GOBUILD) -ldflags '$(LDFLAGS) -H=windowsgui' -o $(DIST)/windows-$*/silo-agentw.exe $(PKG)
 
 linux: linux-amd64 linux-arm64
 linux-%:
-	CGO_ENABLED=0 GOOS=linux GOARCH=$* $(GO) build -ldflags '$(LDFLAGS)' -o $(DIST)/linux-$*/silo-agent $(PKG)
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* $(GOBUILD) -ldflags '$(LDFLAGS)' -o $(DIST)/linux-$*/silo-agent $(PKG)
 
 clean:
 	rm -rf $(DIST)

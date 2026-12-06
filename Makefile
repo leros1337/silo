@@ -44,6 +44,11 @@ vuln: ## Known-vulnerability check of Go code and stdlib (govulncheck, all Go mo
 .PHONY: audit
 audit: scan vuln ## Secret scan + vulnerability check
 
+.PHONY: workflow-lint
+workflow-lint: ## Lint GitHub workflows (actionlint + zizmor auditor persona)
+	actionlint
+	uvx zizmor --persona=auditor .github/
+
 .PHONY: scan
 scan: ## Secret scan of working tree and git history (gitleaks + trufflehog)
 	gitleaks dir . --config .gitleaks.toml --no-banner

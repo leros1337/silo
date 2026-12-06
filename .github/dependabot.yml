@@ -1,0 +1,31 @@
+# Keeps pinned action SHAs and Go modules current. The cooldown skips
+# versions younger than a week: most malicious package releases are caught
+# and yanked within days.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: gomod
+    directories: [/agent, /proto/go, /relayd]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      go:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /relayd
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
