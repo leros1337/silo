@@ -573,3 +573,21 @@ func TestKeysWritePub(t *testing.T) {
 		t.Fatal("path traversal")
 	}
 }
+
+// Phone ids are random base64url and can start with "-": unpair must take its
+// argument literally, not as a flag.
+func TestUnpairIDStartingWithDash(t *testing.T) {
+	home := t.TempDir()
+	run(t, home, "init", "--identity-store", "file", "--relay", "off")
+	st, _ := store.Open(config.Paths{Dir: home}.Phones())
+	_ = st.Put(store.Phone{ID: "-dashedPhoneId0000000A", Name: "dash"})
+	if code, out, errs := run(t, home, "unpair", "-dashedPhoneId0000000A"); code != 0 || !strings.Contains(out, "Removed") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	if code, _, _ := run(t, home, "unpair"); code != 2 {
+		t.Fatal("no argument must be a usage error")
+	}
+	if code, _, _ := run(t, home, "unpair", "a", "b"); code != 2 {
+		t.Fatal("two arguments must be a usage error")
+	}
+}

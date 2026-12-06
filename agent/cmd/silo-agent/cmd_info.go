@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -212,11 +213,16 @@ func cmdStatus(e *env, args []string) error {
 }
 
 func cmdUnpair(e *env, args []string) error {
-	fs := newFlags(e, "unpair")
-	if err := parse(fs, args); err != nil {
-		return err
+	// No flags, and no flag parsing: phone ids are random base64url and may
+	// start with "-". A leading "--" is accepted and dropped.
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
 	}
-	if fs.NArg() != 1 {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprintln(e.stderr, "usage: silo-agent unpair <phone id or name>")
+		return flag.ErrHelp
+	}
+	if len(args) != 1 {
 		return usageError{"usage: silo-agent unpair <phone id or name>"}
 	}
 	cfg, id, err := e.load(false)
@@ -227,7 +233,7 @@ func cmdUnpair(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	want := fs.Arg(0)
+	want := args[0]
 	idx := slices.IndexFunc(st.Phones(), func(p store.Phone) bool { return p.ID == want || p.Name == want })
 	if idx < 0 {
 		return fmt.Errorf("no paired phone %q", want)
