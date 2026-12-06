@@ -1,9 +1,11 @@
 # winget manifests
 
 Templates for the **first** submission of `leros1337.SiloAgent` to
-[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs). After that
-package exists, the `winget` job in `.github/workflows/agent-release.yml`
-submits every new release with `wingetcreate update`.
+[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) (0.1.0 was
+submitted as [#498375](https://github.com/microsoft/winget-pkgs/pull/498375)).
+After that package exists, the `winget` job in
+`.github/workflows/agent-release.yml` submits every new release with
+`wingetcreate update`. Schema: 1.28.0 (what winget-pkgs asks for).
 
 First submission, on Windows, after the first `agent/v*` release is published:
 
