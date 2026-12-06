@@ -11,7 +11,7 @@ final class FakeRelays: Sendable {
         case claim(token: String), confirm(nonce: String)
     }
     struct Behaviour: Sendable {
-        var info: RelayInfo? = RelayInfo(mode: "public", push: "direct", apnsTopics: ["com.leros1337.silo"])
+        var info: RelayInfo? = RelayInfo(mode: "public", push: "direct", apnsTopics: ["pro.neechan.silo"])
         var infoError: RelayError? = nil
         var registerError: RelayError? = nil
         var revokeError: RelayError? = nil
@@ -73,7 +73,7 @@ struct RelayFixture {
     let clock = Clock()
     let a = "https://relay-a.example"
     let b = "https://relay-b.example"
-    let topic = "com.leros1337.silo"
+    let topic = "pro.neechan.silo"
 
     var manager: RelayManager {
         let clock = clock

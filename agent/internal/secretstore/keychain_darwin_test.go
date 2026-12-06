@@ -20,7 +20,7 @@ func TestKeychainIntegration(t *testing.T) {
 	}
 	suffix := make([]byte, 6)
 	_, _ = rand.Read(suffix)
-	k := &Keychain{Service: "com.leros1337.silo.agent.test." + hex.EncodeToString(suffix), Account: "identity"}
+	k := &Keychain{Service: "pro.neechan.silo.agent.test." + hex.EncodeToString(suffix), Account: "identity"}
 	t.Cleanup(func() {
 		if err := k.Delete(); err != nil {
 			t.Errorf("cleanup: %v", err)

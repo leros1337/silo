@@ -31,7 +31,7 @@
 //	    go test ./relaytest -run External -v
 //
 // The .dev.vars it writes set APNS_HOST=http://127.0.0.1:8444, the fixture
-// APNs signing key, the topic com.leros1337.silo, and LIMIT_UNAUTH_IP=off,
+// APNs signing key, the topic pro.neechan.silo, and LIMIT_UNAUTH_IP=off,
 // LIMIT_REGISTER_IP=off. Add -private (and SILO_CONFORMANCE_MODE=private)
 // for the allowlist. With --persist-to, delete the directory between runs
 // so registrations from a previous run don't linger.

@@ -16,7 +16,7 @@
       "headers": {
         "X-Silo-Device": "YCANZ_kwZVU408s7byxxdA",
         "X-Silo-Key": "BMI7Osz0juh3kuxxdPZngOJ2dTdr3GEDuJP3h9Hn5DuQv7vT3YXPw4J6_iBjeEbastQxRu6KtBBn-R6Kla6cGLU",
-        "X-Silo-Signature": "px5bPLtU8hn9Re48__pgB1PjvrU9ji2lYdrYW8B8WLWXNdf9JOTcdzNKogZlZuwuUbtkrY_TmqKApkiIM4vzBg",
+        "X-Silo-Signature": "5CpSvYseQtKQ63VKFmKtopLJxEV3VrjhEC8CNbs6UN-tGpJF0JJ9F8h_Qh7EaxeYZt3putPF17qIjwHei2md1Q",
         "X-Silo-Timestamp": "1764800000"
       }
     },
@@ -31,7 +31,7 @@
       "headers": {
         "X-Silo-Device": "YCANZ_kwZVU408s7byxxdA",
         "X-Silo-Key": "BMI7Osz0juh3kuxxdPZngOJ2dTdr3GEDuJP3h9Hn5DuQv7vT3YXPw4J6_iBjeEbastQxRu6KtBBn-R6Kla6cGLU",
-        "X-Silo-Signature": "vUGSu2zzseT-UVdi9pgcmp-bx0Eaihn2V6z_g5RKL2N3yEDwmTEEWpan7H3lhVreWcdrab0e0bdToEaOVa5dsg",
+        "X-Silo-Signature": "K6BcmpNidBEJl0L2ahS6wzSeZ8cjZYIwiUuSOx6sRncKOjl40mOKvSskeAZ1EsQwC93cS_dUgXCwOtYo8DJZcw",
         "X-Silo-Timestamp": "1764800000"
       }
     },
@@ -41,12 +41,12 @@
       "method": "POST",
       "path": "/v1/phones",
       "ts": 1764800000,
-      "body": "{\"token\":\"abababababababababababababababababababababababababababababababab\",\"env\":\"development\",\"topic\":\"com.leros1337.silo\"}",
-      "signing_string": "silo/v1/req\nPOST\n/v1/phones\nmxhZcyqL2g5hSK2OyaCPjQ\n1764800000\nabKrZlQ6UoUinAFFtiDYfN6G7EDoJ1FijjCaWScdS0c",
+      "body": "{\"token\":\"abababababababababababababababababababababababababababababababab\",\"env\":\"development\",\"topic\":\"pro.neechan.silo\"}",
+      "signing_string": "silo/v1/req\nPOST\n/v1/phones\nmxhZcyqL2g5hSK2OyaCPjQ\n1764800000\n6j8TkFB4yHI1C_MyX5TG1svb8A78GEwQqdh7fV8wsLw",
       "headers": {
         "X-Silo-Device": "mxhZcyqL2g5hSK2OyaCPjQ",
         "X-Silo-Key": "BJ9NE81_pAugq2TCJvKBZvvTQM5awxYjM1kAp11pekqhgAodpP96lARcH75Emj1R54R4mJVu6XJhJBg5S7OgeIs",
-        "X-Silo-Signature": "Sd-uvla8tKdmoAMs9371Sx4NKsrVHpO65k4JdxTJQwnoqYoLDEeL6lLBDDH9M9DOYQwBcx5QSljroIyxJuWtYQ",
+        "X-Silo-Signature": "zFeSXvJ6xZw_ZdmPxJZsnya0s6r9gTk2puRjaXltt_obAP3DOPvP0P9OXyzkPGQc_wN1mHEH-HuNBHcIJlbXVA",
         "X-Silo-Timestamp": "1764800000"
       }
     }
@@ -58,7 +58,7 @@
       "phone": "mxhZcyqL2g5hSK2OyaCPjQ",
       "desktop": "YCANZ_kwZVU408s7byxxdA",
       "iat": 1764800000,
-      "sig": "-IMkd9BKo43FE_vbBd-6jUps0gLNRuw39lscorNRanwJ-jAtfSbbVn90Tgp6pym6e7-ny363RDDrMxyfcSWysA"
+      "sig": "DStWRr5myHxh6ZNRLuJGdKLPOFm3N2ZcGSpbVM1OzCgOsw6Sqk3_1wYt02iIUxIcw1z2vC5Pm0XuNfsdnL0Feg"
     }
   }
 }

@@ -96,30 +96,30 @@ extension StubbedNetworkTests {
         @Test func info() async throws {
             StubURLProtocol.reset(["https://relay.example.dev/v1/info": .body(200, json("""
             {"v":1,"impl":"silo-relayd","version":"0.3.0","mode":"public","push":"upstream",
-             "upstream":"https://silo-relay.neechan.pro","apns_topics":["com.leros1337.silo"],"stash_ttl":120}
+             "upstream":"https://silo-relay.neechan.pro","apns_topics":["pro.neechan.silo"],"stash_ttl":120}
             """))])
             let i = try await client().info()
             #expect(i.mode == "public" && i.push == "upstream" && i.upstream == "https://silo-relay.neechan.pro")
-            #expect(i.apnsTopics == ["com.leros1337.silo"] && i.stashTTL == 120)
-            #expect(i.canNotify(topic: "com.leros1337.silo"))
+            #expect(i.apnsTopics == ["pro.neechan.silo"] && i.stashTTL == 120)
+            #expect(i.canNotify(topic: "pro.neechan.silo"))
             #expect(!i.canNotify(topic: "com.other.silo"))
             #expect(StubURLProtocol.methods == ["GET"])
             #expect(StubURLProtocol.lastHeaders["X-Silo-Signature"] == nil, "info is unauthenticated")
         }
 
         @Test func pushNoneCannotNotify() throws {
-            let i = try JSONDecoder().decode(RelayInfo.self, from: json(#"{"v":1,"mode":"private","push":"none","apns_topics":["com.leros1337.silo"]}"#))
-            #expect(!i.canNotify(topic: "com.leros1337.silo"))
+            let i = try JSONDecoder().decode(RelayInfo.self, from: json(#"{"v":1,"mode":"private","push":"none","apns_topics":["pro.neechan.silo"]}"#))
+            #expect(!i.canNotify(topic: "pro.neechan.silo"))
             let missing = try JSONDecoder().decode(RelayInfo.self, from: json(#"{"v":1,"mode":"public","push":"direct"}"#))
             #expect(missing.apnsTopics.isEmpty)
         }
 
         @Test func registerSignsExactRequest() async throws {
             StubURLProtocol.reset(["POST https://relay.example.dev/v1/phones": .body(200, json(#"{"registered":true}"#))])
-            try await client().register(token: "abcd", env: "development", topic: "com.leros1337.silo")
+            try await client().register(token: "abcd", env: "development", topic: "pro.neechan.silo")
             let body = try #require(StubURLProtocol.lastBody)
             let obj = try JSONSerialization.jsonObject(with: body) as! [String: String]
-            #expect(obj == ["token": "abcd", "env": "development", "topic": "com.leros1337.silo"])
+            #expect(obj == ["token": "abcd", "env": "development", "topic": "pro.neechan.silo"])
             let h = StubURLProtocol.lastHeaders
             #expect(h["X-Silo-Device"] == phone.deviceID)
             #expect(h["X-Silo-Key"] == Base64URL.encode(phone.signingPublicKey))
@@ -169,10 +169,10 @@ extension StubbedNetworkTests {
 
         @Test func claimIsSignedWithRegistrationBody() async throws {
             StubURLProtocol.reset(["POST https://relay.example.dev/v1/phones/claim": .status(202)])
-            try await client().claim(token: "abcd", env: "development", topic: "com.leros1337.silo")
+            try await client().claim(token: "abcd", env: "development", topic: "pro.neechan.silo")
             let body = try #require(StubURLProtocol.lastBody)
             #expect(try JSONSerialization.jsonObject(with: body) as! [String: String]
-                == ["token": "abcd", "env": "development", "topic": "com.leros1337.silo"])
+                == ["token": "abcd", "env": "development", "topic": "pro.neechan.silo"])
             #expect(RelayAuth.verify(headers: StubURLProtocol.lastHeaders, method: "POST", path: "/v1/phones/claim", body: body, now: now) == phone.deviceID)
         }
 

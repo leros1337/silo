@@ -1,7 +1,7 @@
 # xcodegen spec. Generate with `xcodegen generate` (Silo.xcodeproj is gitignored).
 name: Silo
 options:
-  bundleIdPrefix: com.leros1337
+  bundleIdPrefix: pro.neechan
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true

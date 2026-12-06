@@ -152,7 +152,7 @@ then run the Go suite against `http://127.0.0.1:8787`.
    APNS_KEY_P8="$(tr -d '\n' < /tmp/silo-apns-test.p8)"
    APNS_KEY_ID=TESTKEY123
    APNS_TEAM_ID=TESTTEAM12
-   APNS_TOPIC=com.leros1337.silo
+   APNS_TOPIC=pro.neechan.silo
    APNS_HOST=http://127.0.0.1:8444
    # All tests share 127.0.0.1: lift the per-IP limits unless testing them.
    LIMIT_UNAUTH_IP=off

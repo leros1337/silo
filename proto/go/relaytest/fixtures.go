@@ -23,7 +23,7 @@ const (
 	APNsTeamID = "RELAYTESTT"
 	// DefaultTopic is the APNs topic a direct-mode target should accept.
 	// The suite registers with info.apns_topics[0], so any topic works.
-	DefaultTopic = "com.leros1337.silo"
+	DefaultTopic = "pro.neechan.silo"
 	// UnknownTopic is never accepted (422).
 	UnknownTopic = "com.example.not-a-silo-topic"
 	// DefaultAPNsAddr is where TestExternal's mock APNs listens.

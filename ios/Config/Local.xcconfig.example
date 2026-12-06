@@ -3,4 +3,4 @@
 DEVELOPMENT_TEAM = ABCDE12345
 // Reverse-DNS prefix you own. App: $(BUNDLE_ID_PREFIX).silo,
 // NSE: $(BUNDLE_ID_PREFIX).silo.notification, app group: group.$(BUNDLE_ID_PREFIX).silo
-BUNDLE_ID_PREFIX = com.leros1337
+BUNDLE_ID_PREFIX = pro.neechan

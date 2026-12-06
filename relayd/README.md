@@ -193,7 +193,7 @@ SILO_CONFORMANCE_URL=http://127.0.0.1:8787 SILO_CONFORMANCE_APNS_ADDR=127.0.0.1:
 For the Worker: write `relay/.dev.vars` with
 `go run ./relaytest/cmd/relaytest-env -format worker -apns-addr 127.0.0.1:8444`
 (it sets `APNS_HOST=http://127.0.0.1:8444`, the fixture APNs signing key, the topic
-`com.leros1337.silo`, `LIMIT_UNAUTH_IP=off`,
+`pro.neechan.silo`, `LIMIT_UNAUTH_IP=off`,
 `LIMIT_REGISTER_IP=off`), start
 `bunx wrangler dev --local --ip 127.0.0.1 --port 8787 --persist-to .wrangler/conformance`
 in `relay/`, then run the same `go test` line. Add `-private` to

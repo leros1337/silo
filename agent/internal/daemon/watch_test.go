@@ -412,7 +412,7 @@ func newRelayRecorder(t *testing.T, push string) *relayRecorder {
 		defer r.mu.Unlock()
 		switch {
 		case req.URL.Path == "/v1/info":
-			_, _ = w.Write([]byte(`{"v":1,"impl":"t","version":"0","mode":"public","push":"` + r.push + `","apns_topics":["com.leros1337.silo"],"stash_ttl":120}`))
+			_, _ = w.Write([]byte(`{"v":1,"impl":"t","version":"0","mode":"public","push":"` + r.push + `","apns_topics":["pro.neechan.silo"],"stash_ttl":120}`))
 		case req.Method == http.MethodPost && pb["envelope"] != nil:
 			r.calls = append(r.calls, "inline")
 			_, _ = w.Write([]byte(`{"apns_id":"x"}`))

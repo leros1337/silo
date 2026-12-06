@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.leros1337.silo.agent</string>
+	<string>pro.neechan.silo.agent</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/Users/lain/bin/silo-agent</string>

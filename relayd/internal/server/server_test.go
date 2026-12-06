@@ -75,7 +75,7 @@ func newFakeUpstream(t *testing.T) *fakeUpstream {
 	u := &fakeUpstream{status: 200, body: `{"apns_id":"up-1"}`}
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/info" {
-			_ = json.NewEncoder(w).Encode(relayapi.Info{V: 1, Impl: "upstream", Mode: "public", Push: "direct", APNsTopics: []string{"com.leros1337.silo"}, StashTTL: 120})
+			_ = json.NewEncoder(w).Encode(relayapi.Info{V: 1, Impl: "upstream", Mode: "public", Push: "direct", APNsTopics: []string{"pro.neechan.silo"}, StashTTL: 120})
 			return
 		}
 		b, _ := io.ReadAll(r.Body)
@@ -221,7 +221,7 @@ func TestUpstreamInfoReportsUpstreamTopics(t *testing.T) {
 	defer resp.Body.Close()
 	var info relayapi.Info
 	_ = json.NewDecoder(resp.Body).Decode(&info)
-	if info.Push != "upstream" || info.Upstream != up.URL || len(info.APNsTopics) != 1 || info.APNsTopics[0] != "com.leros1337.silo" {
+	if info.Push != "upstream" || info.Upstream != up.URL || len(info.APNsTopics) != 1 || info.APNsTopics[0] != "pro.neechan.silo" {
 		t.Fatalf("info %+v", info)
 	}
 }

@@ -14,7 +14,7 @@ import (
 )
 
 // DefaultTopic is the official app's bundle id.
-const DefaultTopic = "com.leros1337.silo"
+const DefaultTopic = "pro.neechan.silo"
 
 // phoneRequest sends a phone-authenticated request to a relay.
 func (p *Phone) phoneRequest(ctx context.Context, relay, method, path string, v any) error {

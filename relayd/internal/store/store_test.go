@@ -25,7 +25,7 @@ func impls(t *testing.T) map[string]func(t *testing.T) Store {
 }
 
 func phone(id, token string, at time.Time) Phone {
-	return Phone{ID: id, SigPub: []byte("pub-" + id), Token: token, Env: "production", Topic: "com.leros1337.silo", Updated: at}
+	return Phone{ID: id, SigPub: []byte("pub-" + id), Token: token, Env: "production", Topic: "pro.neechan.silo", Updated: at}
 }
 
 func forEach(t *testing.T, fn func(t *testing.T, s Store)) {
@@ -50,7 +50,7 @@ func TestRegisterAndGet(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if p.Token != "aa" || p.Env != "production" || p.Topic != "com.leros1337.silo" || !bytes.Equal(p.SigPub, []byte("pub-p1")) {
+		if p.Token != "aa" || p.Env != "production" || p.Topic != "pro.neechan.silo" || !bytes.Equal(p.SigPub, []byte("pub-p1")) {
 			t.Fatalf("stored %+v", p)
 		}
 	})

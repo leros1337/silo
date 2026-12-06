@@ -212,8 +212,8 @@ func TestInitAllowlistOnlyForPrivateRelays(t *testing.T) {
 		allowlist bool
 		want      string
 	}{
-		{relayapi.Info{V: 1, Mode: "public", Push: "direct", APNsTopics: []string{"com.leros1337.silo"}}, false, "public"},
-		{relayapi.Info{V: 1, Mode: "private", Push: "direct", APNsTopics: []string{"com.leros1337.silo"}}, true, "allowlist"},
+		{relayapi.Info{V: 1, Mode: "public", Push: "direct", APNsTopics: []string{"pro.neechan.silo"}}, false, "public"},
+		{relayapi.Info{V: 1, Mode: "private", Push: "direct", APNsTopics: []string{"pro.neechan.silo"}}, true, "allowlist"},
 		{relayapi.Info{V: 1, Mode: "public", Push: "none"}, false, "no notifications"},
 	}
 	for _, c := range cases {
@@ -241,7 +241,7 @@ func TestStatusShowsRelayInfo(t *testing.T) {
 	cfg.ListenAddr, cfg.Port = "127.0.0.1", 1
 	_ = config.Save(home, cfg)
 	withRelayInfo(t, relayapi.Info{V: 1, Impl: "silo-relayd", Version: "0.3.0", Mode: "private", Push: "upstream",
-		Upstream: "https://silo-relay.neechan.pro", APNsTopics: []string{"com.leros1337.silo"}})
+		Upstream: "https://silo-relay.neechan.pro", APNsTopics: []string{"pro.neechan.silo"}})
 	code, out, errs := run(t, home, "status")
 	if code != 0 || !strings.Contains(out, "private") || !strings.Contains(out, "upstream") || !strings.Contains(out, "silo-relayd") {
 		t.Fatalf("%d %s\n%s", code, errs, out)

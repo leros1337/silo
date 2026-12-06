@@ -22,7 +22,7 @@ import (
 var ErrNotFound = errors.New("secretstore: item not found")
 
 const (
-	KeychainService = "com.leros1337.silo.agent"
+	KeychainService = "pro.neechan.silo.agent"
 	keychainLabel   = "Silo agent identity"
 	dpapiEntropy    = "silo-agent identity v1"
 	// FileName is the plaintext identity (file backend / legacy location).

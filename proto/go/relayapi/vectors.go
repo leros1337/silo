@@ -56,7 +56,7 @@ func GenerateVectors() ([]byte, error) {
 		{Name: "desktop push", Signer: "desktop", Method: "POST", Path: "/v1/push", TS: 1764800000, Body: `{"phone":"x"}`},
 		{Name: "desktop websocket (empty body)", Signer: "desktop", Method: "GET", Path: "/v1/relay/" + desktop.ID() + "/ws", TS: 1764800000},
 		{Name: "phone registration", Signer: "phone", Method: "POST", Path: "/v1/phones", TS: 1764800000,
-			Body: `{"token":"abababababababababababababababababababababababababababababababab","env":"development","topic":"com.leros1337.silo"}`},
+			Body: `{"token":"abababababababababababababababababababababababababababababababab","env":"development","topic":"pro.neechan.silo"}`},
 	}
 	for i := range reqs {
 		r := &reqs[i]

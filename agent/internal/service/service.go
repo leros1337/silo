@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	Label        = "com.leros1337.silo.agent"
+	Label        = "pro.neechan.silo.agent"
 	UnitName     = "silo-agent.service"
 	RunValueName = "SiloAgent"
 	envVar       = "SSH_AUTH_SOCK"

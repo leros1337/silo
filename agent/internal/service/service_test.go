@@ -207,7 +207,7 @@ func TestLaunchdUninstallUnsetsOnlyOurValue(t *testing.T) {
 func TestLaunchdRestartAndStatus(t *testing.T) {
 	r := &fakeRunner{respond: func(cmd string) ([]byte, error) {
 		if strings.HasPrefix(cmd, "launchctl print") {
-			return []byte("gui/501/com.leros1337.silo.agent = {\n\tactive count = 1\n\tstate = running\n\tpid = 4242\n}\n"), nil
+			return []byte("gui/501/pro.neechan.silo.agent = {\n\tactive count = 1\n\tstate = running\n\tpid = 4242\n}\n"), nil
 		}
 		return nil, nil
 	}}

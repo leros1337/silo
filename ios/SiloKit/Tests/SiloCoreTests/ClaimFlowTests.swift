@@ -28,7 +28,7 @@ final class RelayStub: URLProtocol {
         let status = Self.state.withLock { s -> Int? in s.requests.append((key, body)); return s.answers[key] }
         guard let status else { client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)); return }
         let data = key.hasSuffix("/v1/info")
-            ? Data(#"{"v":1,"mode":"public","push":"direct","apns_topics":["com.leros1337.silo"]}"#.utf8) : Data("{}".utf8)
+            ? Data(#"{"v":1,"mode":"public","push":"direct","apns_topics":["pro.neechan.silo"]}"#.utf8) : Data("{}".utf8)
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!,
                             cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
@@ -51,7 +51,7 @@ struct ClaimFlowTests {
         let session = URLSession(configuration: cfg)
         let phone = base.phone
         let events = events
-        return RelayManager(container: base.container, identity: phone, topic: "com.leros1337.silo", env: "development",
+        return RelayManager(container: base.container, identity: phone, topic: "pro.neechan.silo", env: "development",
                             makeClient: { RelayClient(baseURL: $0, identity: phone, session: session) },
                             claimInbox: inbox, claimTimeout: timeout,
                             progress: { e in events.append(e) })
@@ -87,7 +87,7 @@ struct ClaimFlowTests {
                                    "POST \(relay)/v1/phones/claim/confirm"])
         let claimBody = try #require(RelayStub.body("POST \(relay)/v1/phones/claim"))
         #expect(try JSONSerialization.jsonObject(with: claimBody) as! [String: String]
-            == ["token": "tok", "env": "development", "topic": "com.leros1337.silo"], "same body as registration")
+            == ["token": "tok", "env": "development", "topic": "pro.neechan.silo"], "same body as registration")
         let confirmBody = try #require(RelayStub.body("POST \(relay)/v1/phones/claim/confirm"))
         #expect(try JSONSerialization.jsonObject(with: confirmBody) as! [String: String] == ["nonce": nonce])
         #expect(r.updated.map(\.id) == [desktop.id] && r.updated[0].grant != nil)

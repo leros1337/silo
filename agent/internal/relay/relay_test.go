@@ -160,12 +160,12 @@ func TestInfo(t *testing.T) {
 			return
 		}
 		_, _ = w.Write([]byte(`{"v":1,"impl":"silo-relayd","version":"0.3.0","mode":"private","push":"upstream",` +
-			`"upstream":"https://silo-relay.neechan.pro","apns_topics":["com.leros1337.silo"],"stash_ttl":120}`))
+			`"upstream":"https://silo-relay.neechan.pro","apns_topics":["pro.neechan.silo"],"stash_ttl":120}`))
 	}))
 	defer srv.Close()
 	c, _ := newClient(t, srv.URL)
 	info, err := c.Info(context.Background())
-	if err != nil || info.Mode != relayapi.ModePrivate || info.Push != relayapi.PushUpstream || info.APNsTopics[0] != "com.leros1337.silo" {
+	if err != nil || info.Mode != relayapi.ModePrivate || info.Push != relayapi.PushUpstream || info.APNsTopics[0] != "pro.neechan.silo" {
 		t.Fatalf("%+v %v", info, err)
 	}
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "x", 500) }))

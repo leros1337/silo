@@ -384,7 +384,7 @@ when `iat < before` (phones send `before = now + 1`).
   "mode": "public",                         // public | private
   "push": "upstream",                       // direct | upstream | none
   "upstream": "https://silo-relay.neechan.pro",   // only when push = upstream
-  "apns_topics": ["com.leros1337.silo"],    // bundle ids this relay can wake
+  "apns_topics": ["pro.neechan.silo"],    // bundle ids this relay can wake
   "stash_ttl": 120 }
 ```
 
@@ -502,7 +502,7 @@ endpoints must be generous enough for one relay forwarding many devices.
 **Registration.** `POST /v1/phones` (phone-authenticated):
 
 ```json
-{ "token": "<hex APNs token>", "env": "development|production", "topic": "com.leros1337.silo" }
+{ "token": "<hex APNs token>", "env": "development|production", "topic": "pro.neechan.silo" }
 ```
 
 The relay stores `phone id → {sig_pub, token, env, topic, updated}`. Rules:

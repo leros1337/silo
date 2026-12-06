@@ -127,7 +127,7 @@ chosen by `identity_store` in `config.json` (or `init --identity-store`):
 | value | where |
 |---|---|
 | `auto` (default) | `keychain` on macOS, `dpapi` on Windows, `file` elsewhere |
-| `keychain` | macOS login Keychain: generic password, service `com.leros1337.silo.agent`, account `identity` (`identity:<8 hex>` for a non-default `--home`), not synced, this device only |
+| `keychain` | macOS login Keychain: generic password, service `pro.neechan.silo.agent`, account `identity` (`identity:<8 hex>` for a non-default `--home`), not synced, this device only |
 | `dpapi` | `identity.dpapi`, encrypted with Windows DPAPI for the current user |
 | `file` | `identity.json`, mode 0600 (plaintext) |
 
@@ -152,7 +152,7 @@ uses `identity.json`, and refuses to create a new identity unless
 `silo-agent service install|uninstall|status|restart`. Run it from the
 installed binary, not `go run`.
 
-- **macOS:** LaunchAgent `~/Library/LaunchAgents/com.leros1337.silo.agent.plist`
+- **macOS:** LaunchAgent `~/Library/LaunchAgents/pro.neechan.silo.agent.plist`
   (restarted on crash). Logs go to `~/Library/Logs/silo/agent.log`.
   `--set-env` makes the agent run `launchctl setenv SSH_AUTH_SOCK …` while it
   runs, so GUI apps (VS Code, Tower, …) started afterwards use Silo.

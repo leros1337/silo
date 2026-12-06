@@ -29,7 +29,7 @@ import (
 var ErrTokenGone = errors.New("fakerelay: device token gone")
 
 // DefaultTopic is the official app's bundle id.
-const DefaultTopic = "com.leros1337.silo"
+const DefaultTopic = "pro.neechan.silo"
 
 // Options configures a Relay.
 type Options struct {

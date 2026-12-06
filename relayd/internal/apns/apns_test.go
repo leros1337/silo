@@ -134,7 +134,7 @@ func verifyJWT(t *testing.T, pub *ecdsa.PublicKey, auth string) (hdr, claims map
 }
 
 func note() Notification {
-	return Notification{Token: "abcdef0123", Env: "production", Topic: "com.leros1337.silo", CollapseID: "req-1", Payload: []byte(`{"aps":{}}`)}
+	return Notification{Token: "abcdef0123", Env: "production", Topic: "pro.neechan.silo", CollapseID: "req-1", Payload: []byte(`{"aps":{}}`)}
 }
 
 func TestSendHTTP2HeadersAndJWT(t *testing.T) {
@@ -157,7 +157,7 @@ func TestSendHTTP2HeadersAndJWT(t *testing.T) {
 		t.Fatalf("path %q", r.path)
 	}
 	want := map[string]string{
-		"apns-topic": "com.leros1337.silo", "apns-push-type": "alert", "apns-priority": "10",
+		"apns-topic": "pro.neechan.silo", "apns-push-type": "alert", "apns-priority": "10",
 		"apns-expiration": "1800000060", "apns-collapse-id": "req-1", "content-type": "application/json",
 	}
 	for k, v := range want {
