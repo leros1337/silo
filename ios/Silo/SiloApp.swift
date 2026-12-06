@@ -15,8 +15,8 @@ struct SiloApp: App {
             RootView()
                 .environment(delegate.model)
                 .onOpenURL { url in
-                    // silo://pair?p=… from the camera app or a pasted link.
-                    if let invite = try? PairingInvite.parse(url.absoluteString, now: delegate.model.now) {
+                    // silo://p/<payload> from the camera app or another app (§5 pairing link).
+                    if let invite = try? PairingInvite.parse(url: url, now: delegate.model.now) {
                         delegate.model.pairingInvite = invite
                     } else {
                         delegate.model.banner = String(localized: "That pairing link is invalid or expired.")
@@ -90,22 +90,38 @@ private struct PushInfo: Sendable {
 }
 
 extension AppDelegate: UNUserNotificationCenterDelegate {
+    // Completion-handler forms on purpose. The `async` forms of these two
+    // delegate methods, when nonisolated, let Swift call the hidden completion
+    // handler on a background thread; UIKit then asserts in
+    // -[UIApplication _performBlockAfterCATransactionCommitSynchronizes:] and
+    // aborts the app (TestFlight build 3 crashed exactly there on a tap).
+    // Here the work runs on the main actor and the handler is called on main.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+                                            willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let info = PushInfo(notification.request.content.userInfo)
-        if let nonce = info.claimNonce {
-            await MainActor.run { model.receivedClaimNonce(nonce) }
-            return []
+        nonisolated(unsafe) let complete = completionHandler
+        Task { @MainActor in
+            if let nonce = info.claimNonce {
+                self.model.receivedClaimNonce(nonce)
+                complete([])
+                return
+            }
+            await self.presentIfIdle(info)
+            complete([.banner, .list, .sound])
         }
-        await presentIfIdle(info)
-        return [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            didReceive response: UNNotificationResponse) async {
+                                            didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = PushInfo(response.notification.request.content.userInfo)
         let action = response.actionIdentifier
-        await handle(action: action, info: info)
+        nonisolated(unsafe) let complete = completionHandler
+        Task { @MainActor in
+            await self.handle(action: action, info: info)
+            complete()
+        }
     }
 
     @MainActor

@@ -75,6 +75,7 @@ struct DesktopsView: View {
 }
 
 /// QR scanner (VisionKit, AVFoundation fallback) plus a paste field for the simulator.
+/// Both feed the same parser as deep links: silo://p/<b64u(bytes)> (§5).
 struct ScanPairingView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -91,7 +92,7 @@ struct ScanPairingView: View {
                 VStack(alignment: .leading) {
                     Text("Or paste the pairing link").font(.subheadline)
                     HStack {
-                        TextField("silo://pair?p=…", text: $pasted)
+                        TextField("silo://p/…", text: $pasted)
                             .textFieldStyle(.roundedBorder)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -118,9 +119,9 @@ struct ScanPairingView: View {
             model.pairingInvite = invite
         } catch {
             self.error = switch error {
-            case .idMismatch, .badKey: String(localized: "This QR code is not a valid Silo desktop identity.")
+            case .badKey: String(localized: "This QR code is not a valid Silo desktop identity.")
             case .expired: String(localized: "This pairing code has expired. Run silo-agent pair again.")
-            case .unsupportedVersion: String(localized: "This desktop uses a newer Silo protocol.")
+            case .unsupportedVersion: String(localized: "This pairing link is from a different Silo version. Update Silo and silo-agent.")
             default: String(localized: "Not a Silo pairing code.")
             }
         }

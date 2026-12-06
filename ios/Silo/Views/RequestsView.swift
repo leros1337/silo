@@ -127,9 +127,11 @@ struct ApprovalSheet: View {
                 .safeAreaInset(edge: .bottom) {
                     HStack(spacing: 12) {
                         Button(role: .destructive) { act { await model.deny(request) } } label: {
-                            Text("Deny").frame(maxWidth: .infinity)
+                            Text("Deny").lineLimit(1).frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
+                        // Short, one-line labels keep the bar compact; the key's policy is
+                        // shown in the Key section above and as the accessibility hint.
                         Button { act { await model.approve(request) } } label: {
                             Group {
                                 if s.keyInvalidated {
@@ -137,16 +139,18 @@ struct ApprovalSheet: View {
                                     Label("Tell desktop", systemImage: "exclamationmark.bubble")
                                 } else {
                                     switch s.keyPolicy {
-                                    case .userPresence: Label("Approve with Face ID or passcode", systemImage: "faceid")
-                                    case .biometry: Label("Approve with Face ID", systemImage: "faceid")
+                                    case .userPresence, .biometry: Label("Approve", systemImage: "faceid")
                                     default: Label("Approve", systemImage: "checkmark")
                                     }
                                 }
                             }
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(s.keyName == nil)
+                        .accessibilityHint(s.keyPolicy.map { Text(Strings.policyName($0)) } ?? Text(""))
                     }
                     .controlSize(.large)
                     .disabled(expired || working)

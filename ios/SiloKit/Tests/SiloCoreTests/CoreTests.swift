@@ -238,8 +238,8 @@ struct ResponderTests {
     @Test func pairConfirmOpensOnDesktop() throws {
         let f = try Fixture()
         let key = try f.keyStore.create(name: "GitHub", policy: .biometry)
-        let secret = Data(repeating: 5, count: 32)
-        let invite = PairingInvite(v: 1, id: f.desktop.deviceID, name: "mac-studio", os: "darwin",
+        let secret = Data(repeating: 5, count: 16)
+        let invite = PairingInvite(id: f.desktop.deviceID, name: "mac-studio", os: "darwin",
                                    kem: B64(f.desktop.kemPublicKey), sig: B64(f.desktop.signingPublicKey),
                                    endpoints: ["http://100.1.1.1:7465"], relay: "https://relay.example.dev",
                                    secret: B64(secret), exp: f.now + 300)
