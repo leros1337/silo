@@ -55,14 +55,24 @@ struct SettingsView: View {
 }
 
 struct LicensesView: View {
-    private var text: String {
-        Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "md")
+    /// A text file bundled with the app (see ios/project.yml resources).
+    private static func bundled(_ name: String, _ ext: String?) -> String {
+        Bundle.main.url(forResource: name, withExtension: ext)
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
     }
 
     var body: some View {
         ScrollView {
-            Text(text).font(.caption.monospaced()).padding().textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Silo").font(.headline)
+                Text("Silo is open source under the MIT License.").font(.subheadline).foregroundStyle(.secondary)
+                Text(Self.bundled("LICENSE", nil)).font(.caption.monospaced()).textSelection(.enabled)
+                Divider()
+                Text("Third-party software").font(.headline)
+                Text(Self.bundled("THIRD_PARTY_NOTICES", "md")).font(.caption.monospaced()).textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
         }
         .navigationTitle("Licenses")
     }

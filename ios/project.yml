@@ -33,6 +33,9 @@ targets:
       - path: Silo
       - path: THIRD_PARTY_NOTICES.md
         buildPhase: resources
+      # Silo's own license (repo root), shown in Settings › Licenses.
+      - path: ../LICENSE
+        buildPhase: resources
     dependencies:
       - package: SiloKit
         product: SiloSSH
