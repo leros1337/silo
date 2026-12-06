@@ -7,6 +7,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -258,7 +259,7 @@ func TestSystemd(t *testing.T) {
 	if err != nil || !bytes.Equal(unit, SystemdUnit(s.Spec)) {
 		t.Fatal("unit not written")
 	}
-	for _, c := range []string{"systemctl --user daemon-reload", "systemctl --user enable --now " + UnitName} {
+	for _, c := range []string{"systemctl --user daemon-reload", "systemctl --user enable " + UnitName, "systemctl --user restart " + UnitName} {
 		if !r.has(c) {
 			t.Fatalf("missing %q in %v", c, r.calls)
 		}
@@ -289,6 +290,7 @@ type fakeWin struct {
 	started  []string
 	stopped  int
 	broadcas int
+	approved map[string]bool // StartupApproved state; missing = no entry
 }
 
 func newFakeWin() *fakeWin {
@@ -307,7 +309,11 @@ func (f *fakeWin) DeleteUserEnv(n string) error              { delete(f.env, n);
 func (f *fakeWin) BroadcastEnvChange()                       { f.broadcas++ }
 func (f *fakeWin) FileExists(p string) bool                  { return f.exists[p] }
 func (f *fakeWin) AgentRunning() bool                        { return f.running }
-func (f *fakeWin) StopAgent() error                          { f.stopped++; f.running = false; return nil }
+func (f *fakeWin) StartupApproved(n string) (bool, bool) {
+	v, ok := f.approved[n]
+	return v, ok
+}
+func (f *fakeWin) StopAgent() error { f.stopped++; f.running = false; return nil }
 func (f *fakeWin) StartDetached(exe string, args []string) error {
 	f.started = append(f.started, WindowsRunValue(exe, args))
 	f.running = true
@@ -399,5 +405,131 @@ func TestWindowsStatusAndRestart(t *testing.T) {
 	}
 	if err := w.Restart(context.Background(), &out); err != nil || h.stopped != 1 || len(h.started) != 1 {
 		t.Fatalf("restart %v stopped=%d started=%v", err, h.stopped, h.started)
+	}
+}
+
+// ---- caveats found in the autostart review ----
+
+// Homebrew installs into a versioned Cellar dir that `brew upgrade` + cleanup
+// delete; the LaunchAgent / unit must point at the stable opt symlink.
+func TestStableExecutableHomebrew(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	prefix, _ := filepath.EvalSymlinks(t.TempDir()) // macOS: /var -> /private/var
+	cellarBin := filepath.Join(prefix, "Cellar", "silo-agent", "1.2.0", "bin")
+	_ = os.MkdirAll(cellarBin, 0o755)
+	exe := filepath.Join(cellarBin, "silo-agent")
+	_ = os.WriteFile(exe, []byte("bin"), 0o755)
+	_ = os.MkdirAll(filepath.Join(prefix, "opt"), 0o755)
+	if err := os.Symlink(filepath.Join("..", "Cellar", "silo-agent", "1.2.0"), filepath.Join(prefix, "opt", "silo-agent")); err != nil {
+		t.Fatal(err)
+	}
+	resolved, _ := filepath.EvalSymlinks(exe)
+	want := filepath.Join(prefix, "opt", "silo-agent", "bin", "silo-agent")
+	if got := StableExecutable(resolved); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	// No opt link (or one pointing at another version): keep the real path.
+	_ = os.Remove(filepath.Join(prefix, "opt", "silo-agent"))
+	if got := StableExecutable(resolved); got != resolved {
+		t.Fatalf("without opt link: %s", got)
+	}
+	for _, p := range []string{"/usr/local/bin/silo-agent", "/home/me/.local/bin/silo-agent"} {
+		if got := StableExecutable(p); got != p {
+			t.Fatalf("%s -> %s", p, got)
+		}
+	}
+}
+
+// Re-running `service install` (new flags, new binary) must restart a unit
+// that is already active; `enable --now` alone leaves the old process.
+func TestSystemdReinstallRestarts(t *testing.T) {
+	r := &fakeRunner{}
+	s := &Systemd{Spec: Spec{Exe: "/usr/bin/silo-agent"}, ConfigHome: t.TempDir(), Runner: r}
+	if err := s.Install(context.Background(), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !r.has("systemctl --user enable "+UnitName) || !r.has("systemctl --user restart "+UnitName) {
+		t.Fatalf("calls %v", r.calls)
+	}
+}
+
+func TestSystemdInstallHints(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		out  string
+		err  error
+		hint string
+	}{
+		{"no user bus", "Failed to connect to bus: No medium found", errors.New("exit 1"), "enable-linger"},
+		{"no systemd", "", &os.PathError{Op: "exec", Path: "systemctl", Err: os.ErrNotExist}, "no systemd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &fakeRunner{respond: func(string) ([]byte, error) { return []byte(tc.out), tc.err }}
+			s := &Systemd{Spec: Spec{Exe: "/usr/bin/silo-agent"}, ConfigHome: t.TempDir(), Runner: r}
+			err := s.Install(context.Background(), &bytes.Buffer{})
+			if err == nil || !strings.Contains(err.Error(), tc.hint) {
+				t.Fatalf("got %v, want hint %q", err, tc.hint)
+			}
+		})
+	}
+}
+
+// macOS 13+ lets the user switch off background items; bootstrap then keeps
+// failing with EIO. Over SSH there is no gui/<uid> domain at all.
+func TestLaunchdBootstrapFailureHint(t *testing.T) {
+	r := &fakeRunner{respond: func(cmd string) ([]byte, error) {
+		if strings.HasPrefix(cmd, "launchctl bootstrap") {
+			return []byte("Bootstrap failed: 5: Input/output error"), errors.New("exit 5")
+		}
+		return nil, nil
+	}}
+	err := newLaunchd(t, r).Install(context.Background(), &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "Login Items") || !strings.Contains(err.Error(), "SSH") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Task Manager's Startup tab can disable the Run value without deleting it;
+// status and install must say so instead of claiming it will start.
+func TestWindowsStartupDisabledInTaskManager(t *testing.T) {
+	h := newFakeWin()
+	h.exists[`C:\Tools\silo\silo-agentw.exe`] = true
+	h.approved = map[string]bool{RunValueName: false}
+	w := &Windows{Spec: winSpec(), Hooks: h}
+	var out bytes.Buffer
+	if err := w.Install(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Startup apps") {
+		t.Fatalf("install: %s", out.String())
+	}
+	out.Reset()
+	_ = w.Status(context.Background(), &out)
+	if !strings.Contains(out.String(), "disabled") {
+		t.Fatalf("status: %s", out.String())
+	}
+	h.approved[RunValueName] = true
+	out.Reset()
+	_ = w.Status(context.Background(), &out)
+	if strings.Contains(out.String(), "disabled") {
+		t.Fatalf("status when enabled: %s", out.String())
+	}
+}
+
+func TestInstalled(t *testing.T) {
+	l := newLaunchd(t, &fakeRunner{})
+	sd := &Systemd{Spec: Spec{Exe: "/usr/bin/silo-agent"}, ConfigHome: t.TempDir(), Runner: &fakeRunner{}}
+	h := newFakeWin()
+	w := &Windows{Spec: winSpec(), Hooks: h}
+	if l.Installed() || sd.Installed() || w.Installed() {
+		t.Fatal("installed before install")
+	}
+	_ = l.Install(context.Background(), &bytes.Buffer{})
+	_ = sd.Install(context.Background(), &bytes.Buffer{})
+	_ = w.Install(context.Background(), &bytes.Buffer{})
+	if !l.Installed() || !sd.Installed() || !w.Installed() {
+		t.Fatal("not installed after install")
 	}
 }

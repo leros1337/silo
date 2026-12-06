@@ -26,6 +26,8 @@ func (l *Launchd) PlistPath() string {
 	return filepath.Join(l.UserHome, "Library", "LaunchAgents", Label+".plist")
 }
 
+func (l *Launchd) Installed() bool { _, err := os.Stat(l.PlistPath()); return err == nil }
+
 func (l *Launchd) stderrPath() string {
 	if l.Spec.LogFile == "" {
 		return ""
@@ -77,7 +79,7 @@ func (l *Launchd) Install(ctx context.Context, out io.Writer) error {
 		}
 		l.sleep(500 * time.Millisecond)
 	}
-	return cmdError("launchctl bootstrap", lastOut, lastErr)
+	return fmt.Errorf("%w\n  check System Settings › General › Login Items & Extensions: silo-agent must be allowed in the background.\n  Over SSH without a console login there is no gui/%d session; log in on the Mac first", cmdError("launchctl bootstrap", lastOut, lastErr), l.UID)
 }
 
 func (l *Launchd) Uninstall(ctx context.Context, out io.Writer) error {

@@ -20,6 +20,9 @@ type WinHooks interface {
 	BroadcastEnvChange()
 	FileExists(path string) bool
 	AgentRunning() bool
+	// StartupApproved reads Task Manager's Startup apps switch for a Run
+	// value: enabled, and whether an entry exists at all (none = enabled).
+	StartupApproved(name string) (enabled, known bool)
 	StopAgent() error
 	StartDetached(exe string, args []string) error
 }
@@ -45,6 +48,11 @@ func (w *Windows) runExe() (string, bool) {
 	return exe, false
 }
 
+func (w *Windows) Installed() bool {
+	_, ok, err := w.Hooks.GetRunValue(RunValueName)
+	return err == nil && ok
+}
+
 func (w *Windows) Install(ctx context.Context, out io.Writer) error {
 	if err := CheckExecutable(w.Spec.Exe); err != nil {
 		return err
@@ -59,6 +67,9 @@ func (w *Windows) Install(ctx context.Context, out io.Writer) error {
 		return fmt.Errorf("service: writing HKCU Run value: %w", err)
 	}
 	fmt.Fprintf(out, "Installed auto-start (HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\%s):\n  %s\n", RunValueName, cmd)
+	if on, known := w.Hooks.StartupApproved(RunValueName); known && !on {
+		fmt.Fprintf(out, "warning: %s is disabled in Task Manager › Startup apps (or Settings › Apps › Startup); enable it there or it will not start at login\n", RunValueName)
+	}
 	if w.Spec.SetEnv {
 		if err := w.Hooks.SetUserEnv(envVar, w.Spec.Pipe); err != nil {
 			return fmt.Errorf("service: setting user SSH_AUTH_SOCK: %w", err)
@@ -117,7 +128,11 @@ func (w *Windows) Restart(_ context.Context, out io.Writer) error {
 
 func (w *Windows) Status(_ context.Context, out io.Writer) error {
 	if v, ok, err := w.Hooks.GetRunValue(RunValueName); err == nil && ok {
-		fmt.Fprintf(out, "Auto-start: installed\n  %s\n", v)
+		state := "installed"
+		if on, known := w.Hooks.StartupApproved(RunValueName); known && !on {
+			state = "installed but disabled in Task Manager › Startup apps"
+		}
+		fmt.Fprintf(out, "Auto-start: %s\n  %s\n", state, v)
 	} else {
 		fmt.Fprintf(out, "Auto-start: not installed\n")
 	}

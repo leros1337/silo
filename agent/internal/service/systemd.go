@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -21,6 +22,8 @@ type Systemd struct {
 func (s *Systemd) UnitPath() string {
 	return filepath.Join(s.ConfigHome, "systemd", "user", UnitName)
 }
+
+func (s *Systemd) Installed() bool { _, err := os.Stat(s.UnitPath()); return err == nil }
 
 func (s *Systemd) systemctl(ctx context.Context, args ...string) ([]byte, error) {
 	return s.Runner.Run(ctx, "systemctl", append([]string{"--user"}, args...)...)
@@ -37,16 +40,34 @@ func (s *Systemd) Install(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	if b, err := s.systemctl(ctx, "daemon-reload"); err != nil {
-		return cmdError("systemctl --user daemon-reload", b, err)
+		return systemdError("systemctl --user daemon-reload", b, err)
 	}
-	if b, err := s.systemctl(ctx, "enable", "--now", UnitName); err != nil {
-		return cmdError("systemctl --user enable --now", b, err)
+	if b, err := s.systemctl(ctx, "enable", UnitName); err != nil {
+		return systemdError("systemctl --user enable", b, err)
+	}
+	// restart (not `enable --now`) so a reinstall with a new binary or new
+	// flags replaces an already running agent.
+	if b, err := s.systemctl(ctx, "restart", UnitName); err != nil {
+		return systemdError("systemctl --user restart", b, err)
 	}
 	fmt.Fprintf(out, "Installed and started %s\n  unit: %s\n  logs: journalctl --user -u %s\n", UnitName, s.UnitPath(), UnitName)
 	if s.Spec.SetEnv {
 		fmt.Fprintf(out, "  --set-env is not automated on Linux; add `export SSH_AUTH_SOCK=%s` to your shell profile\n", s.Spec.Socket)
 	}
 	return nil
+}
+
+// systemdError adds what to do for the two common setups without a usable
+// systemd user manager.
+func systemdError(what string, out []byte, err error) error {
+	e := cmdError(what, out, err)
+	switch {
+	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%w\n  this system has no systemd: start `silo-agent run` from your session's autostart (e.g. ~/.config/autostart) or your init system", e)
+	case strings.Contains(string(out), "Failed to connect to bus") || strings.Contains(string(out), "DBUS_SESSION_BUS_ADDRESS"):
+		return fmt.Errorf("%w\n  no systemd user session (SSH login without lingering, WSL without systemd, container?): run `loginctl enable-linger $USER` and log in again, or start `silo-agent run` yourself", e)
+	}
+	return e
 }
 
 func (s *Systemd) Uninstall(ctx context.Context, out io.Writer) error {

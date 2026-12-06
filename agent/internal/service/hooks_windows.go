@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	runKeyPath = `Software\Microsoft\Windows\CurrentVersion\Run`
-	envKeyPath = `Environment`
+	runKeyPath      = `Software\Microsoft\Windows\CurrentVersion\Run`
+	envKeyPath      = `Environment`
+	approvedKeyPath = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
 )
 
 var (
@@ -96,6 +97,22 @@ func (h *winHooks) BroadcastEnvChange() {
 	var result uintptr
 	_, _, _ = procSendMessageTimeoutW.Call(hwndBroadcast, wmSettingChange, 0,
 		uintptr(unsafe.Pointer(env)), smtoAbortIfHung, 5000, uintptr(unsafe.Pointer(&result)))
+}
+
+// StartupApproved reads the 12-byte REG_BINARY Explorer keeps per Run value:
+// the first byte is even (0x02, 0x06) when enabled and odd (0x03, 0x07) when
+// the user disabled it in Task Manager or Settings.
+func (h *winHooks) StartupApproved(name string) (enabled, known bool) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, approvedKeyPath, registry.QUERY_VALUE)
+	if err != nil {
+		return true, false
+	}
+	defer k.Close()
+	b, _, err := k.GetBinaryValue(name)
+	if err != nil || len(b) == 0 {
+		return true, false
+	}
+	return b[0]&1 == 0, true
 }
 
 func (h *winHooks) FileExists(path string) bool {

@@ -29,6 +29,8 @@ type Manager interface {
 	Uninstall(ctx context.Context, out io.Writer) error
 	Status(ctx context.Context, out io.Writer) error
 	Restart(ctx context.Context, out io.Writer) error
+	// Installed reports whether auto-start is set up.
+	Installed() bool
 }
 
 // Spec describes what to start.
@@ -77,7 +79,9 @@ func CheckExecutable(path string) error {
 	return nil
 }
 
-// ResolveExecutable returns the absolute, symlink-free path of this binary.
+// ResolveExecutable returns the absolute path of this binary that auto-start
+// should run: symlink-free, except that a Homebrew Cellar path becomes the
+// stable opt path (see StableExecutable).
 func ResolveExecutable() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -86,7 +90,33 @@ func ResolveExecutable() (string, error) {
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return "", err
 	}
-	return exe, CheckExecutable(exe)
+	return StableExecutable(exe), CheckExecutable(exe)
+}
+
+// StableExecutable maps a Homebrew keg path, <prefix>/Cellar/<name>/<ver>/<rel>,
+// to <prefix>/opt/<name>/<rel> when that opt symlink currently resolves to the
+// same file. The versioned Cellar directory is deleted by `brew upgrade` /
+// `brew cleanup`, which would leave the LaunchAgent or systemd unit pointing
+// at a missing binary; the opt link always follows the installed version.
+func StableExecutable(resolved string) string {
+	dir, rest := resolved, []string{}
+	for {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return resolved
+		}
+		if filepath.Base(parent) == "Cellar" && len(rest) >= 2 {
+			// dir = <prefix>/Cellar/<name>; rest = [<ver>, <rel>...]
+			name := filepath.Base(dir)
+			opt := filepath.Join(append([]string{filepath.Dir(parent), "opt", name}, rest[1:]...)...)
+			if got, err := filepath.EvalSymlinks(opt); err == nil && got == resolved {
+				return opt
+			}
+			return resolved
+		}
+		rest = append([]string{filepath.Base(dir)}, rest...)
+		dir = parent
+	}
 }
 
 func cmdError(what string, out []byte, err error) error {
