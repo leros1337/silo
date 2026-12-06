@@ -63,7 +63,7 @@ All messages travel in an envelope:
 }
 ```
 
-`kind` ∈ `sign_request`, `sign_response`, `pair_confirm`, `pair_ack`, `phone_update`, `pair_revoke`.
+`kind` ∈ `sign_request`, `sign_response`, `pair_confirm`, `pair_ack`, `phone_update`, `pair_revoke`, `relay_update`.
 
 ### 3.1 Header string (AAD)
 
@@ -226,6 +226,53 @@ The sender forgets the other side **immediately** and keeps only a tombstone
 re-sealed with a fresh timestamp. Independently of delivery, a side that has
 unpaired MUST drop every envelope from that peer (it no longer knows the
 peer's key, so verification fails as for any unknown sender).
+
+### 4.6 `relay_update` (desktop → phone)
+
+```json
+{ "relay": "https://relay.example.com",
+  "reply": { "endpoints": ["http://100.101.102.103:7465"], "relay": true } }
+```
+
+The desktop moves to another relay, or stops using one (`relay` absent),
+without re-pairing (`silo-agent relay set <url|off>`). `reply` says how the
+phone answers, as in `sign_request`; `reply.relay` refers to the **new** relay.
+
+Desktop:
+
+- Pushes it through its **previous** relay, with the grant the phone gave it
+  there, to every phone that holds a grant. A phone without a grant cannot be
+  told and must be paired again.
+- Switches its own relay WebSocket to the new relay at once.
+- Retries an undelivered `relay_update` through the previous relay
+  (re-sealed each time) at startup and on relay reconnect, for 7 days, until the
+  push succeeds (`200`) or the previous relay reports the phone or grant gone
+  (`404` / `403` / `410`: that phone must be paired again).
+- The move of one phone is complete when its next `phone_update` arrives;
+  with `relay` absent, as soon as the push succeeded.
+
+Phone:
+
+- Accepts it only from a confirmed, paired desktop, verified like any envelope
+  (§3.3), and ignores it unless its envelope `ts` is newer than the last applied
+  `relay_update` from that desktop.
+- `relay`, when present, must be `https` with a host (the rule for the pairing
+  link, §5); otherwise the message is rejected (`400`).
+- Applies it: stores the new relay (or none) for that desktop, replaces the
+  stored endpoints with `reply.endpoints` when that list is non-empty, and drops
+  the stored grant.
+- Then, in the app (the notification extension only applies the record change
+  and asks the user to open Silo):
+  1. `GET /v1/info` and registration at the new relay (§6.5), and a new grant
+     if that relay can notify this app;
+  2. a `phone_update` carrying the new grant (or none), delivered to
+     `reply.endpoints`, then the new relay if `reply.relay`;
+  3. revocation of that desktop's grants at the previous relay, and
+     unregistering there if no other desktop uses it (§6.5).
+
+The relay URL arrives end-to-end authenticated from a paired desktop, so it
+has the same standing as the one in the pairing link: the relay is the
+desktop's choice (§6.4).
 
 ## 5. Pairing
 
@@ -512,8 +559,10 @@ endpoints must be generous enough for one relay forwarding many devices.
 - Phone: uses the relay from each desktop's pairing data and shows it
   (read-only) on the desktop's detail screen with its `/v1/info`. The relay is
   the desktop's choice, because the desktop is the one that pushes through it,
-  so the phone does not override it. Changing a desktop's relay means
-  `silo-agent init --relay …` followed by re-pairing (v1).
+  so the phone does not override it. To change it, the desktop runs
+  `silo-agent relay set <url|off>`, which tells every phone with a grant through
+  the old relay (`relay_update`, §4.6). Phones without a grant, or that the old
+  relay can no longer reach, must be paired again.
 
 ### 6.5 Phone registration and push grants
 
@@ -564,6 +613,16 @@ don't expire; they are bound to the phone's key and revocable.
 `{ "desktop": "<desktop id>", "before": 1764900000 }` rejects that desktop's
 grants with `iat < before`. The phone sends it when it unpairs a desktop.
 Re-pairing issues a grant with a newer `iat`.
+
+**Unregistering.** When no paired desktop uses a relay any more (after
+unpairing, a `relay_update`, or a pairing that was never confirmed), the phone
+sends `DELETE /v1/phones` there. `200`, or `404` (already gone), ends it, and
+queued revocations for that relay are dropped: the registration, and with it
+every grant, is gone. Transient failures (`5xx`, unreachable, `429`) are
+retried on later activations. The phone skips relays it registered at in the
+last 10 minutes, so a pairing in progress keeps its registration. Users can
+also forget a relay by hand; forgetting one that desktops still use unpairs
+those desktops first.
 
 ### 6.6 Relay limits (defaults)
 

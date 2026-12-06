@@ -16,7 +16,7 @@ import (
 
 // envelopeKinds is every kind in PROTOCOL.md §3 (keep in sync; the conformance suite checks it).
 var envelopeKinds = map[string]bool{"sign_request": true, "sign_response": true, "pair_confirm": true,
-	"pair_ack": true, "phone_update": true, "pair_revoke": true}
+	"pair_ack": true, "phone_update": true, "pair_revoke": true, "relay_update": true}
 
 // envelopeMeta is the structural view of an envelope. The relay never opens
 // or verifies envelopes; it only checks their shape and routing fields.

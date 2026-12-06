@@ -198,3 +198,11 @@ type PairRevoke struct {
 
 // ReasonUnpaired is the usual PairRevoke reason.
 const ReasonUnpaired = "unpaired"
+
+// RelayUpdate is the relay_update payload (desktop -> phone, §4.6): the
+// desktop's new relay ("" = none) and how the phone answers (Reply.Relay
+// refers to the new relay).
+type RelayUpdate struct {
+	Relay string `json:"relay,omitempty"`
+	Reply Reply  `json:"reply"`
+}

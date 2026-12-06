@@ -30,11 +30,13 @@ const (
 	KindPairAck Kind = "pair_ack"
 	// KindPairRevoke ends a pairing, either direction (§4.5).
 	KindPairRevoke Kind = "pair_revoke"
+	// KindRelayUpdate moves the desktop to another relay or none (desktop -> phone, §4.6).
+	KindRelayUpdate Kind = "relay_update"
 )
 
 func (k Kind) valid() bool {
 	switch k {
-	case KindSignRequest, KindSignResponse, KindPairConfirm, KindPhoneUpdate, KindPairAck, KindPairRevoke:
+	case KindSignRequest, KindSignResponse, KindPairConfirm, KindPhoneUpdate, KindPairAck, KindPairRevoke, KindRelayUpdate:
 		return true
 	}
 	return false

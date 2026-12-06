@@ -1,7 +1,7 @@
 import { HttpError } from "./util";
 
 // Every kind in PROTOCOL.md §3 (keep in sync; the conformance suite checks it).
-export const KINDS = ["sign_request", "sign_response", "pair_confirm", "pair_ack", "phone_update", "pair_revoke"];
+export const KINDS = ["sign_request", "sign_response", "pair_confirm", "pair_ack", "phone_update", "pair_revoke", "relay_update"];
 const STRING_FIELDS = ["kind", "from", "to", "id", "enc", "ct", "sig"] as const;
 
 export interface Envelope {

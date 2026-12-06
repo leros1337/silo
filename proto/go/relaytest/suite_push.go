@@ -97,7 +97,7 @@ func (s *suite) testPush(t *testing.T) {
 	// Every envelope kind a desktop sends to a phone (§3) must be pushable:
 	// relays must not lag behind the protocol's kind list.
 	t.Run("all desktop-to-phone kinds", func(t *testing.T) {
-		for _, kind := range []proto.Kind{proto.KindSignRequest, proto.KindPairAck, proto.KindPairRevoke} {
+		for _, kind := range []proto.Kind{proto.KindSignRequest, proto.KindPairAck, proto.KindPairRevoke, proto.KindRelayUpdate} {
 			e, env := s.envelope(kind, desktop.ID(), phone.ID(), 128)
 			expect(t, post(desktop, pushBody(t, phone.ID(), g, env, nil)), http.StatusOK, "push "+string(kind))
 			s.checkAlertPush(t, s.lastAPNs(t, token), "silo", env, e.ID)
