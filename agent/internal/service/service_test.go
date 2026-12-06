@@ -147,7 +147,8 @@ func TestLaunchdInstall(t *testing.T) {
 	if !r.has("launchctl bootout gui/501 "+l.PlistPath()) || !r.has("launchctl bootstrap gui/501 "+l.PlistPath()) || attempts != 2 {
 		t.Fatalf("calls %v attempts %d", r.calls, attempts)
 	}
-	if st, _ := os.Stat(filepath.Dir(l.Spec.LogFile)); st != nil && st.Mode().Perm() != 0o700 {
+	// Unix permission bits only (Windows reports 0777 and uses ACLs).
+	if st, _ := os.Stat(filepath.Dir(l.Spec.LogFile)); runtime.GOOS != "windows" && st != nil && st.Mode().Perm() != 0o700 {
 		t.Fatalf("log dir mode %v", st.Mode().Perm())
 	}
 }
