@@ -34,6 +34,7 @@ commands:
   status    show configuration, daemon and paired phones
   keys      print public keys and git / ssh setup hints
   unpair    remove a paired phone: unpair <phone id or name>
+  relay     move to another relay without re-pairing: relay set <url|off>
   service   start at login: service install [--set-env] | uninstall | status | restart
   update    install the latest signed release (Linux; --check reports on any OS)
   ssh-config  point ~/.ssh/config at the agent: ssh-config install [--host P]... | uninstall | status
@@ -92,6 +93,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 		"init": cmdInit, "run": cmdRun, "pair": cmdPair, "status": cmdStatus,
 		"keys": cmdKeys, "unpair": cmdUnpair, "version": cmdVersion, "service": cmdService,
 		"update": cmdUpdate, "ssh-config": cmdSSHConfig,
+		"relay": cmdRelay,
 	}
 	cmd, ok := cmds[rest[0]]
 	if !ok {

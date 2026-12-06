@@ -44,6 +44,8 @@ type desktopState struct {
 	// Unconfirmed is set for desktops whose pairing was never confirmed
 	// (older state files have no field and count as confirmed).
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
+	// RelayUpdatedAt is the ts of the last applied relay_update (§4.6).
+	RelayUpdatedAt int64 `json:"relay_updated_at,omitempty"`
 }
 
 type phoneState struct {
@@ -90,7 +92,8 @@ func (p *Phone) MarshalJSON() ([]byte, error) {
 	}
 	for _, d := range p.desktops {
 		st.Desktops = append(st.Desktops, desktopState{ID: d.ID, Name: d.Name, KEM: d.Peer.KEMPublic(),
-			Sig: d.Peer.SigPublic(), Endpoints: d.Endpoints, Relay: d.Relay, Unconfirmed: !d.Confirmed})
+			Sig: d.Peer.SigPublic(), Endpoints: d.Endpoints, Relay: d.Relay, Unconfirmed: !d.Confirmed,
+			RelayUpdatedAt: d.relayUpdatedAt})
 	}
 	return json.Marshal(st)
 }
@@ -145,7 +148,7 @@ func (p *Phone) UnmarshalJSON(raw []byte) error {
 			return err
 		}
 		q.desktops[peer.ID] = &Desktop{ID: peer.ID, Name: d.Name, Peer: peer, Endpoints: d.Endpoints, Relay: d.Relay,
-			Confirmed: !d.Unconfirmed}
+			Confirmed: !d.Unconfirmed, relayUpdatedAt: d.RelayUpdatedAt}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

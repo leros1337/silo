@@ -20,6 +20,7 @@ import (
 	"github.com/leros1337/silo/agent/internal/daemon"
 	"github.com/leros1337/silo/agent/internal/listener"
 	"github.com/leros1337/silo/agent/internal/relay"
+	"github.com/leros1337/silo/agent/internal/relaymove"
 	"github.com/leros1337/silo/agent/internal/store"
 	"github.com/leros1337/silo/agent/internal/tombstone"
 	"github.com/leros1337/silo/proto/go/msg"
@@ -80,6 +81,7 @@ type statusReport struct {
 	Phones []phoneStatus `json:"phones"`
 	// Tombstones are unpaired phones still to be told (pair_revoke).
 	Tombstones []tombstone.Tombstone `json:"tombstones,omitempty"`
+	RelayMoves []relaymove.Move      `json:"relay_moves,omitempty"`
 }
 
 func cmdStatus(e *env, args []string) error {
@@ -130,6 +132,7 @@ func cmdStatus(e *env, args []string) error {
 		r.Inbox.Reachable, _ = firstHealthy(ctx, r.Inbox.Endpoints, id.ID())
 	}
 	r.Tombstones, _ = (&tombstone.Store{Path: e.paths().Tombstones()}).List()
+	r.RelayMoves, _ = (&relaymove.Store{Path: e.paths().RelayMoves()}).List()
 	for _, p := range st.Phones() {
 		ps := phoneStatus{ID: p.ID, Name: p.Name, Fingerprint: msg.Fingerprint(p.Sig), Push: p.Grant != nil, PairedAt: p.PairedAt}
 		for _, k := range p.Keys {
@@ -180,6 +183,17 @@ func cmdStatus(e *env, args []string) error {
 				t.Created.Local().Format("2006-01-02 15:04"), t.Attempts, t.LastError)
 		}
 	}
+	if len(r.RelayMoves) > 0 {
+		e.printf("\nMoving to %s (%d phone(s)):\n", relayLabel(r.Relay.URL), len(r.RelayMoves))
+		for _, m := range r.RelayMoves {
+			state := fmt.Sprintf("not told yet (attempts=%d: %s); retried by the agent", m.Attempts, m.LastError)
+			if m.Pushed {
+				state = "told; waiting for it to confirm (open Silo on the phone)"
+			}
+			e.printf("  %s [%s]  since=%s  via=%s  %s\n", m.Name, msg.Fingerprint(m.Sig),
+				m.Created.Local().Format("2006-01-02 15:04"), m.Via, state)
+		}
+	}
 	e.printf("\nPaired phones (%d):\n", len(r.Phones))
 	if len(r.Phones) == 0 {
 		e.printf("  none; run `silo-agent pair`\n")
@@ -220,6 +234,7 @@ func cmdUnpair(e *env, args []string) error {
 	}
 	p := st.Phones()[idx]
 	gone := fmt.Sprintf("Removed %q (%s). Its keys are no longer offered by this agent.", p.Name, p.ID)
+	_ = (&relaymove.Store{Path: e.paths().RelayMoves()}).Remove(p.ID)
 	if p.Grant == nil || cfg.RelayURL == "" {
 		if _, err := st.Remove(p.ID); err != nil {
 			return err

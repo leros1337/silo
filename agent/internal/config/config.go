@@ -55,6 +55,9 @@ func (p Paths) Pairing() string  { return filepath.Join(p.Dir, "pairing.json") }
 // Tombstones lists unpaired phones still to be told (pair_revoke, §4.5).
 func (p Paths) Tombstones() string { return filepath.Join(p.Dir, "tombstones.json") }
 
+// RelayMoves lists phones being moved to another relay (§4.6).
+func (p Paths) RelayMoves() string { return filepath.Join(p.Dir, "relay-moves.json") }
+
 // State is the running daemon's live state (endpoints), read by `status`.
 func (p Paths) State() string { return filepath.Join(p.Dir, "agent-state.json") }
 

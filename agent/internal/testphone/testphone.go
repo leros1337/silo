@@ -103,6 +103,8 @@ type Desktop struct {
 	// pair_ack "paired"); sign requests from unconfirmed desktops are dropped.
 	Confirmed bool
 	secret    []byte // QR secret, for the SAS while pairing
+	// relayUpdatedAt is the ts of the last applied relay_update (§4.6).
+	relayUpdatedAt int64
 }
 
 // Phone is a simulated phone.
@@ -556,6 +558,9 @@ func (p *Phone) HandleEnvelope(env *proto.Envelope) (*proto.Envelope, error) {
 		return nil, p.HandlePairAck(env)
 	case proto.KindPairRevoke:
 		return nil, p.HandlePairRevoke(env)
+	case proto.KindRelayUpdate:
+		_, err := p.HandleRelayUpdate(env)
+		return nil, err
 	case proto.KindSignRequest:
 		resp, _, err := p.HandleSignRequest(env)
 		return resp, err

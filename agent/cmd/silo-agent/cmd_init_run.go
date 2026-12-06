@@ -16,6 +16,7 @@ import (
 	"github.com/leros1337/silo/agent/internal/logfile"
 	"github.com/leros1337/silo/agent/internal/relay"
 	"github.com/leros1337/silo/agent/internal/service"
+	"github.com/leros1337/silo/agent/internal/store"
 	"github.com/leros1337/silo/proto/go/proto"
 	"github.com/leros1337/silo/proto/go/relayapi"
 )
@@ -39,6 +40,7 @@ func cmdInit(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	prevRelay := cfg.RelayURL
 	switch {
 	case *relayURL == "off":
 		cfg.RelayURL = ""
@@ -109,8 +111,36 @@ func cmdInit(e *env, args []string) error {
 			e.printf("warning: this relay sends no notifications, so phones are not woken for requests.\n\n")
 		}
 	}
+	if !fresh && !sameRelay(prevRelay, cfg.RelayURL) {
+		warnPhonesLeftBehind(e, prevRelay, cfg.RelayURL)
+	}
 	e.printf("Next: `silo-agent service install` (or keep `silo-agent run` running), then `silo-agent pair`.\n")
 	return nil
+}
+
+// warnPhonesLeftBehind: `init --relay` changes only this desktop. Phones
+// stay registered at the old relay and cannot be woken through the new one
+// until they are told (`relay set`) or paired again.
+func warnPhonesLeftBehind(e *env, from, to string) {
+	st, err := store.Open(e.paths().Phones())
+	if err != nil || len(st.Phones()) == 0 {
+		return
+	}
+	var names []string
+	for _, p := range st.Phones() {
+		names = append(names, fmt.Sprintf("%q", p.Name))
+	}
+	e.printf("warning: the relay changed from %s to %s, but %d paired phone(s) were not told: %s.\n"+
+		"         They can't be woken through the new relay. Undo this with `silo-agent init --relay %s`\n"+
+		"         and use `silo-agent relay set %s` instead (it moves the phones), or pair them again.\n\n",
+		relayLabel(from), relayLabel(to), len(names), strings.Join(names, ", "), relayArg(from), relayArg(to))
+}
+
+func relayArg(u string) string {
+	if u == "" {
+		return "off"
+	}
+	return u
 }
 
 // allowlistEntry is this desktop's entry for a private relay's allowlist

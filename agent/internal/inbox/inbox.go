@@ -75,6 +75,8 @@ type Handler struct {
 	// OnPhoneRevoked runs after a phone unpaired this desktop (pair_revoke)
 	// and was removed from the store; the daemon fails its pending requests.
 	OnPhoneRevoked func(phone store.Phone)
+	// OnPhoneUpdated runs after a phone_update was stored (relay moves, §4.6).
+	OnPhoneUpdated func(phone store.Phone)
 	// PairHold bounds how long a direct pair_confirm request is held open
 	// for the decision (default DefaultPairHold).
 	PairHold time.Duration
@@ -381,6 +383,9 @@ func (h *Handler) process(env *proto.Envelope, out *procOut) (int, error) {
 		next.PairedAt = phone.PairedAt
 		if err := h.Store.Put(next); err != nil {
 			return reject(http.StatusInternalServerError, err)
+		}
+		if h.OnPhoneUpdated != nil {
+			h.OnPhoneUpdated(next)
 		}
 		return http.StatusAccepted, nil
 	}

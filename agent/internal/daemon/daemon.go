@@ -23,6 +23,7 @@ import (
 	"github.com/leros1337/silo/agent/internal/pairing"
 	"github.com/leros1337/silo/agent/internal/ratelimit"
 	"github.com/leros1337/silo/agent/internal/relay"
+	"github.com/leros1337/silo/agent/internal/relaymove"
 	"github.com/leros1337/silo/agent/internal/replay"
 	"github.com/leros1337/silo/agent/internal/sshagent"
 	"github.com/leros1337/silo/agent/internal/store"
@@ -121,6 +122,9 @@ type Options struct {
 }
 
 const (
+	// movesRetryEvery retries undelivered relay_updates while the daemon runs
+	// (also without a relay of its own, where no reconnect triggers it).
+	movesRetryEvery      = 15 * time.Minute
 	defaultWatchInterval = 30 * time.Second
 	// minRecheckGap rate-limits extra re-discovery after push failures /
 	// relay reconnects.
@@ -165,6 +169,7 @@ type Daemon struct {
 	now    func() time.Time
 	pusher broker.Pusher
 	tombs  *tombstone.Store
+	moves  *relaymove.Store
 
 	storeWatch time.Duration
 
@@ -215,6 +220,7 @@ func New(o Options) (*Daemon, error) {
 	}
 	d.pusher = pusher
 	d.tombs = &tombstone.Store{Path: paths.Tombstones()}
+	d.moves = &relaymove.Store{Path: paths.RelayMoves()}
 	d.storeWatch = o.StoreWatchInterval
 	if d.storeWatch <= 0 {
 		d.storeWatch = time.Second
@@ -244,6 +250,12 @@ func New(o Options) (*Daemon, error) {
 		OnPhoneRevoked: func(p store.Phone) {
 			if n := d.broker.FailPhone(p.ID, broker.ErrPhoneUnpaired); n > 0 {
 				log.Info("failed pending sign requests of the unpaired phone", "phone", p.Name, "requests", n)
+			}
+			_ = d.moves.Remove(p.ID)
+		},
+		OnPhoneUpdated: func(p store.Phone) {
+			if ok, _ := d.moves.CompleteIfMoved(p); ok {
+				log.Info("phone moved to the new relay", "phone", p.Name, "relay", d.cfg.RelayURL, "push", p.Grant != nil)
 			}
 		},
 	}
@@ -496,12 +508,37 @@ func (d *Daemon) retryTombstones(ctx context.Context) {
 	}
 }
 
+// pushVia pushes through a given relay: the daemon's own connection for the
+// configured relay, a one-off client for the previous relay of a move.
+func (d *Daemon) pushVia(ctx context.Context, via string, p store.Phone, env *proto.Envelope) error {
+	if p.Grant == nil {
+		return fmt.Errorf("%w (phone %q)", ErrNoGrant, p.Name)
+	}
+	c := d.relay
+	if c == nil || via != d.cfg.RelayURL {
+		c = &relay.Client{BaseURL: via, Identity: d.id, Now: d.now}
+	}
+	_, err := c.Push(ctx, p.ID, *p.Grant, env)
+	return d.pushError(err)
+}
+
+// retryMoves re-sends relay_updates the previous relay has not taken yet
+// (startup, relay reconnect, every movesRetryEvery), §4.6.
+func (d *Daemon) retryMoves(ctx context.Context) {
+	reply := msg.Reply{Endpoints: d.inboxes.Endpoints(), Relay: d.relay != nil}
+	pushed, done, failed, pending := relaymove.RetryAll(ctx, d.id, d.moves, reply, d.pushVia, d.now(), d.log.With("component", "relay-move"))
+	if pushed+done+failed+pending > 0 {
+		d.log.Info("relay moves", "told", pushed+done, "gave_up", failed, "still_pending", pending)
+	}
+}
+
 func (d *Daemon) relayConnected() {
 	d.recheck()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		d.retryTombstones(ctx)
+		d.retryMoves(ctx)
 	}()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -660,6 +697,23 @@ func (d *Daemon) Run(ctx context.Context) error {
 		tctx, tcancel := context.WithTimeout(ctx, 30*time.Second)
 		defer tcancel()
 		d.retryTombstones(tctx)
+		d.retryMoves(tctx)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		t := time.NewTicker(movesRetryEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				rctx, rcancel := context.WithTimeout(ctx, 30*time.Second)
+				d.retryMoves(rctx)
+				rcancel()
+			}
+		}
 	}()
 	wg.Add(1)
 	go func() {

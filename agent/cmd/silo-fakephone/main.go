@@ -457,6 +457,39 @@ func (c *cli) handlePairAck(env *proto.Envelope) {
 	fmt.Fprintf(c.stderr, "%s from %s: pairing %s\n", env.Kind, env.From, state)
 }
 
+// handleRelayUpdate applies a relay_update push (§4.6) and finishes the move
+// like the app: register at the new relay, phone_update, leave the old relay.
+func (c *cli) handleRelayUpdate(env *proto.Envelope) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, err := c.load()
+	if err != nil {
+		fmt.Fprintln(c.stderr, "load state:", err)
+		return
+	}
+	m, err := p.HandleRelayUpdate(env)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "relay_update from %s rejected: %v\n", env.From, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	via, code, ferr := p.FinishRelayMove(ctx, m)
+	if err := savePhone(c.state, p); err != nil {
+		fmt.Fprintln(c.stderr, "save state:", err)
+		return
+	}
+	to := m.To
+	if to == "" {
+		to = "no relay"
+	}
+	if ferr != nil {
+		fmt.Fprintf(c.stderr, "relay_update from %s: moved to %s, but finishing failed: %v\n", env.From, to, ferr)
+		return
+	}
+	fmt.Fprintf(c.stderr, "relay_update from %s: moved to %s; phone_update via %s -> HTTP %d\n", env.From, to, via, code)
+}
+
 func (c *cli) relay(args []string) error {
 	fl := flag.NewFlagSet("relay", flag.ContinueOnError)
 	fl.SetOutput(c.stderr)
@@ -486,6 +519,10 @@ func (c *cli) relay(args []string) error {
 		log.Info("push", "token", token, "env", apnsEnv, "kind", env.Kind, "id", env.ID)
 		if env.Kind == proto.KindPairAck || env.Kind == proto.KindPairRevoke {
 			go c.handlePairAck(env)
+			return nil
+		}
+		if env.Kind == proto.KindRelayUpdate {
+			go c.handleRelayUpdate(env)
 			return nil
 		}
 		go c.handle(env, decide)

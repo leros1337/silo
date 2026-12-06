@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +36,7 @@ type relayed struct {
 	fetches         int
 	fetchedAt       []string
 	noticeEndpoints [][]string // where each fetched envelope came from
+	movesDone       chan error // one per relay_update the phone finished (§4.6)
 }
 
 func startRelayed(t *testing.T, mods ...func(*config.Config)) *relayed {
@@ -44,7 +46,7 @@ func startRelayed(t *testing.T, mods ...func(*config.Config)) *relayed {
 
 func startRelayedWith(t *testing.T, o fakerelay.Options, mods ...func(*config.Config)) *relayed {
 	t.Helper()
-	r := &relayed{fr: fakerelay.New(o)}
+	r := &relayed{fr: fakerelay.New(o), movesDone: make(chan error, 8)}
 	answer := func(resp *proto.Envelope, req msg.SignRequest, from string) {
 		if resp == nil {
 			return
@@ -57,6 +59,22 @@ func startRelayedWith(t *testing.T, o fakerelay.Options, mods ...func(*config.Co
 	r.fr.OnPush = func(_, _ string, envl *proto.Envelope) error {
 		if envl.Kind == proto.KindPairAck {
 			r.recordAck(envl)
+			return nil
+		}
+		if envl.Kind == proto.KindRelayUpdate {
+			// The app: apply the record change, then register at the new
+			// relay and answer with phone_update.
+			m, err := r.phone.HandleRelayUpdate(envl)
+			if err != nil {
+				return err
+			}
+			go func() {
+				_, code, err := r.phone.FinishRelayMove(context.Background(), m)
+				if err == nil && code != http.StatusAccepted {
+					err = fmt.Errorf("phone_update: HTTP %d", code)
+				}
+				r.movesDone <- err
+			}()
 			return nil
 		}
 		if envl.Kind == proto.KindPairRevoke {
