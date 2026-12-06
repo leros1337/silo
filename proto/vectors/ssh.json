@@ -57,10 +57,10 @@
     },
     {
       "name": "userauth hostbound",
-      "data": "AAAAID868ezrvRQQq0F-wNJ7v8tdNA4XeuFZtZ_IYmwt_ZF1MgAAAARsYWluAAAADnNzaC1jb25uZWN0aW9uAAAAI3B1YmxpY2tleS1ob3N0Ym91bmQtdjAwQG9wZW5zc2guY29tAQAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQShqt0UiloET1MH6dTe_5vcepbTz3Nwz8jTx6YYeU_fBUsrHeyx8IZRBldM9GxW6ZZuuUpt419ot_2TKteZp2X0AAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQTbhYZ8vk6UpQTblryFKzEROQgFt6jqF3v2yJBRze1dXy5txvbdrJe6t8pQNwdyLzDPkzZLnsDXcKdbOelrHUx-",
+      "data": "AAAAID868ezrvRQQq0F-wNJ7v8tdNA4XeuFZtZ_IYmwt_ZF1MgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAEEEoardFIpaBE9TB-nU3v-b3HqW089zcM_I08emGHlP3wVLKx3ssfCGUQZXTPRsVumWbrlKbeNfaLf9kyrXmadl9AAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAEEE24WGfL5OlKUE25a8hSsxETkIBbeo6hd79siQUc3tXV8ubcb23ayXurfKUDcHci8wz5M2S57A13CnWznpax1Mfg",
       "expected": {
         "kind": "userauth",
-        "user": "lain",
+        "user": "alice",
         "service": "ssh-connection",
         "host_bound": true,
         "key": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBKGq3RSKWgRPUwfp1N7_m9x6ltPPc3DPyNPHphh5T98FSysd7LHwhlEGV0z0bFbplm65Sm3jX2i3_ZMq15mnZfQ",

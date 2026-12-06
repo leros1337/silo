@@ -83,7 +83,7 @@ func GenerateVectors() ([]byte, error) {
 		{"sshsig git", SSHSIGData("git", "sha512", h[:])},
 		{"sshsig file", SSHSIGData("file", "sha256", sid[:])},
 		{"userauth publickey", UserAuthData(sid[:], "git", false, keyBlob, nil)},
-		{"userauth hostbound", UserAuthData(sid[:], "lain", true, keyBlob, hostBlob)},
+		{"userauth hostbound", UserAuthData(sid[:], "alice", true, keyBlob, hostBlob)},
 		{"unknown", []byte("definitely not ssh")},
 		{"truncated userauth", UserAuthData(sid[:], "git", false, keyBlob, nil)[:60]},
 	}

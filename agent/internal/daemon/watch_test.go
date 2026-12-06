@@ -449,8 +449,8 @@ func TestPushWithoutGrantFailsFast(t *testing.T) {
 	d, id := newRelayDaemon(t, rr.srv.URL)
 	phone, _ := proto.GenerateIdentity()
 	env, _ := proto.Seal(id, phone.Peer(), proto.KindSignRequest, proto.RandomID(), time.Now(), []byte("{}"))
-	err := d.relayPush(context.Background(), store.Phone{ID: phone.ID(), Name: "Lain's iPhone"}, env)
-	if !errors.Is(err, ErrNoGrant) || !strings.Contains(err.Error(), "open Silo on the phone") || !strings.Contains(err.Error(), "Lain's iPhone") {
+	err := d.relayPush(context.Background(), store.Phone{ID: phone.ID(), Name: "Alice's iPhone"}, env)
+	if !errors.Is(err, ErrNoGrant) || !strings.Contains(err.Error(), "open Silo on the phone") || !strings.Contains(err.Error(), "Alice's iPhone") {
 		t.Fatalf("got %v", err)
 	}
 	if len(rr.calls) != 0 {

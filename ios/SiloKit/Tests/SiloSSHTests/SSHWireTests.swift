@@ -70,8 +70,8 @@ struct SSHWireTests {
         #expect(key.authorizedKeysLine(comment: "GitHub@silo") == "ecdsa-sha2-nistp256 \(b64) GitHub@silo")
         #expect(key.authorizedKeysLine(comment: "two words") == "ecdsa-sha2-nistp256 \(b64) two-words")
         #expect(key.authorizedKeysLine(comment: nil) == "ecdsa-sha2-nistp256 \(b64)")
-        #expect(key.allowedSignersLine(principal: "lain@example.com")
-            == "lain@example.com namespaces=\"git\" ecdsa-sha2-nistp256 \(b64)")
+        #expect(key.allowedSignersLine(principal: "alice@example.com")
+            == "alice@example.com namespaces=\"git\" ecdsa-sha2-nistp256 \(b64)")
     }
 
     @Test func readerBounds() throws {

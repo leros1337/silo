@@ -73,7 +73,7 @@ func newHarness(t *testing.T) *harness {
 	pub, _ := ssh.ParsePublicKey(blob)
 	signer := &fakeSigner{key: k}
 	srv := &Server{
-		Keys:    fakeKeys{phones: []store.Phone{{ID: "p1", Name: "Lain's iPhone", Keys: []store.Key{{Name: "GitHub", Blob: blob}, {Name: "broken", Blob: []byte("junk")}}}}},
+		Keys:    fakeKeys{phones: []store.Phone{{ID: "p1", Name: "Alice's iPhone", Keys: []store.Key{{Name: "GitHub", Blob: blob}, {Name: "broken", Blob: []byte("junk")}}}}},
 		Signer:  signer,
 		Desktop: "mac-studio",
 		PeerInfo: func(net.Conn) *msg.Process {
@@ -94,7 +94,7 @@ func TestList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(keys) != 1 || keys[0].Comment != "GitHub (silo: Lain's iPhone)" || keys[0].Format != "ecdsa-sha2-nistp256" {
+	if len(keys) != 1 || keys[0].Comment != "GitHub (silo: Alice's iPhone)" || keys[0].Format != "ecdsa-sha2-nistp256" {
 		t.Fatalf("keys %+v", keys)
 	}
 }

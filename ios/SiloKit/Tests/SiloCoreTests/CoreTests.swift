@@ -142,8 +142,8 @@ struct DescriberTests {
     @Test func sshLoginUnknownHostFromSessionBind() {
         let k = Data([1, 2, 3])
         let host = Data([7, 7, 7])
-        let s = RequestDescriber.describe(pending(data: userauthData(user: "lain", key: k, hostKey: nil), key: k, hostKey: host), keys: [])
-        #expect(s.detail == "as lain to unknown host \(SSHFingerprint.sha256(host)) (reported by desktop)")
+        let s = RequestDescriber.describe(pending(data: userauthData(user: "alice", key: k, hostKey: nil), key: k, hostKey: host), keys: [])
+        #expect(s.detail == "as alice to unknown host \(SSHFingerprint.sha256(host)) (reported by desktop)")
     }
 
     /// silo-agent always serialises `session_bind.host_key` (possibly empty).
@@ -243,7 +243,7 @@ struct ResponderTests {
                                    kem: B64(f.desktop.kemPublicKey), sig: B64(f.desktop.signingPublicKey),
                                    endpoints: ["http://100.1.1.1:7465"], relay: "https://relay.example.dev",
                                    secret: B64(secret), exp: f.now + 300)
-        let phoneRec = PhoneInfo(name: "Lain's iPhone").record(for: f.phone)
+        let phoneRec = PhoneInfo(name: "Alice's iPhone").record(for: f.phone)
         let grant = try Grant.sign(phone: f.phone, desktopID: f.desktop.deviceID, iat: f.now)
         let env = try Pairing.confirmEnvelope(invite: invite, identity: f.phone, phone: phoneRec, keys: [key.record], grant: grant, now: f.now)
         #expect(env.kind == .pairConfirm && env.from == f.phone.deviceID)

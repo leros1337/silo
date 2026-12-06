@@ -103,7 +103,7 @@ func TestInitDefaultsRelayAndAllowsOff(t *testing.T) {
 
 func seedPhone(t *testing.T, home string) *testphone.Phone {
 	t.Helper()
-	p, _ := testphone.New("Lain's iPhone")
+	p, _ := testphone.New("Alice's iPhone")
 	st, _ := store.Open(config.Paths{Dir: home}.Phones())
 	var keys []store.Key
 	for _, k := range p.KeyInfos() {
@@ -167,7 +167,7 @@ func TestStatusAndUnpair(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errs := run(t, home, "status")
-	if code != 0 || !strings.Contains(out, "Lain's iPhone") || !strings.Contains(out, "not running") || !strings.Contains(out, "identity: file") {
+	if code != 0 || !strings.Contains(out, "Alice's iPhone") || !strings.Contains(out, "not running") || !strings.Contains(out, "identity: file") {
 		t.Fatalf("status: %d %s\n%s", code, errs, out)
 	}
 	code, out, _ = run(t, home, "status", "--json")
@@ -343,7 +343,7 @@ func TestStatusShowsLiveEndpointsFromRunningDaemon(t *testing.T) {
 
 func TestKeysPrintsMLDSAWithWarning(t *testing.T) {
 	home := t.TempDir()
-	p, _ := testphone.New("Lain's iPhone")
+	p, _ := testphone.New("Alice's iPhone")
 	ml, _ := p.AddMLDSAKey("PQ", "biometry")
 	st, _ := store.Open(config.Paths{Dir: home}.Phones())
 	_ = st.Put(store.Phone{ID: p.ID(), Name: p.Name, KEM: p.Identity.KEMPublic(), Sig: p.Identity.SigPublic(),
@@ -374,7 +374,7 @@ func TestKeysPrintsMLDSAWithWarning(t *testing.T) {
 
 func TestSoftwareKeysAreLabelledAndHintsPreferSecureEnclave(t *testing.T) {
 	home := t.TempDir()
-	p, _ := testphone.New("Lain's iPhone")
+	p, _ := testphone.New("Alice's iPhone")
 	soft, _ := p.AddSoftwareKey("Old laptop key", "user_presence", "ssh-ed25519")
 	st, _ := store.Open(config.Paths{Dir: home}.Phones())
 	_ = st.Put(store.Phone{ID: p.ID(), Name: p.Name, KEM: p.Identity.KEMPublic(), Sig: p.Identity.SigPublic(),
@@ -475,7 +475,7 @@ func TestUnpairPushesPairRevokeOrKeepsTombstone(t *testing.T) {
 		home := t.TempDir()
 		run(t, home, "init", "--identity-store", "file", "--relay", relaySrv.URL)
 		id, _, _ := config.LoadOrCreateIdentity(config.Paths{Dir: home}.Identity())
-		p, _ := testphone.New("Lain's iPhone")
+		p, _ := testphone.New("Alice's iPhone")
 		g, _ := msg.SignGrant(p.Identity, id.ID(), time.Now())
 		st, _ := store.Open(config.Paths{Dir: home}.Phones())
 		_ = st.Put(store.Phone{ID: p.ID(), Name: p.Name, KEM: p.Identity.KEMPublic(), Sig: p.Identity.SigPublic(), Grant: &g, PairedAt: time.Now()})
@@ -520,7 +520,7 @@ func TestUnpairWithoutGrantExplains(t *testing.T) {
 
 func TestKeysWritePub(t *testing.T) {
 	home := t.TempDir()
-	p, _ := testphone.New("Lain's iPhone")
+	p, _ := testphone.New("Alice's iPhone")
 	k2, _ := p.AddKey("../evil name", "user_presence")
 	k3, _ := p.AddSoftwareKey("GitHub", "user_presence", "ssh-ed25519")
 	st, _ := store.Open(config.Paths{Dir: home}.Phones())

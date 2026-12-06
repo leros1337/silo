@@ -65,7 +65,7 @@ func TestRelaySetTellsPhonesThroughTheOldRelay(t *testing.T) {
 	oldRelay, kinds := pushRecorder(t, http.StatusOK)
 	home := t.TempDir()
 	run(t, home, "init", "--identity-store", "file", "--relay", oldRelay.URL, "--listen", "127.0.0.1")
-	p := seedGrantedPhone(t, home, "Lain's iPhone")
+	p := seedGrantedPhone(t, home, "Alice's iPhone")
 	noGrant := seedPhone(t, home) // paired without a relay: cannot be told
 	_ = noGrant
 	withRelayInfo(t, relayapi.Info{V: 1, Mode: relayapi.ModePublic, Push: relayapi.PushDirect})
@@ -108,7 +108,7 @@ func TestRelaySetOff(t *testing.T) {
 	oldRelay, kinds := pushRecorder(t, http.StatusOK)
 	home := t.TempDir()
 	run(t, home, "init", "--identity-store", "file", "--relay", oldRelay.URL, "--listen", "127.0.0.1")
-	seedGrantedPhone(t, home, "Lain's iPhone")
+	seedGrantedPhone(t, home, "Alice's iPhone")
 	stubRestart(t)
 	code, out, errs := run(t, home, "relay", "set", "off", "--no-restart")
 	if code != 0 {
@@ -155,9 +155,9 @@ func TestRelaySetRefusesUnreachableRelayWithoutForce(t *testing.T) {
 func TestInitRelayChangeWarnsAboutPairedPhones(t *testing.T) {
 	home := t.TempDir()
 	run(t, home, "init", "--identity-store", "file", "--relay", "https://old.example")
-	seedGrantedPhone(t, home, "Lain's iPhone")
+	seedGrantedPhone(t, home, "Alice's iPhone")
 	code, out, _ := run(t, home, "init", "--relay", "https://new.example")
-	if code != 0 || !strings.Contains(out, "Lain's iPhone") || !strings.Contains(out, "relay set") {
+	if code != 0 || !strings.Contains(out, "Alice's iPhone") || !strings.Contains(out, "relay set") {
 		t.Fatalf("%d\n%s", code, out)
 	}
 	// No warning when the relay does not change.

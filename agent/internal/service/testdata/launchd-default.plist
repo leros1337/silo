@@ -6,10 +6,10 @@
 	<string>pro.neechan.silo.agent</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/Users/lain/bin/silo-agent</string>
+		<string>/Users/alice/bin/silo-agent</string>
 		<string>run</string>
 		<string>--log-file</string>
-		<string>/Users/lain/Library/Logs/silo/agent.log</string>
+		<string>/Users/alice/Library/Logs/silo/agent.log</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -23,6 +23,6 @@
 	<key>ProcessType</key>
 	<string>Interactive</string>
 	<key>StandardErrorPath</key>
-	<string>/Users/lain/Library/Logs/silo/agent.stderr.log</string>
+	<string>/Users/alice/Library/Logs/silo/agent.stderr.log</string>
 </dict>
 </plist>

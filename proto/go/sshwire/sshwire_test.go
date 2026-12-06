@@ -120,9 +120,9 @@ func TestClassifyUserAuth(t *testing.T) {
 		t.Fatalf("plain: %+v", c)
 	}
 
-	bound := UserAuthData([]byte("sid"), "lain", true, blob, hostBlob)
+	bound := UserAuthData([]byte("sid"), "alice", true, blob, hostBlob)
 	c = Classify(bound)
-	if c.Kind != KindUserAuth || c.User != "lain" || !c.HostBound || !bytes.Equal(c.HostKey, hostBlob) {
+	if c.Kind != KindUserAuth || c.User != "alice" || !c.HostBound || !bytes.Equal(c.HostKey, hostBlob) {
 		t.Fatalf("hostbound: %+v", c)
 	}
 }

@@ -35,28 +35,28 @@ func golden(t *testing.T, name string, got []byte) {
 }
 
 var macSpec = Spec{
-	Exe:     "/Users/lain/bin/silo-agent",
-	Home:    "/Users/lain/silo dev & test",
-	LogFile: "/Users/lain/Library/Logs/silo/agent.log",
+	Exe:     "/Users/alice/bin/silo-agent",
+	Home:    "/Users/alice/silo dev & test",
+	LogFile: "/Users/alice/Library/Logs/silo/agent.log",
 	SetEnv:  true,
-	Socket:  "/Users/lain/.silo/agent.sock",
+	Socket:  "/Users/alice/.silo/agent.sock",
 }
 
 func TestGoldenPlist(t *testing.T) {
-	golden(t, "launchd.plist", LaunchdPlist(macSpec, "/Users/lain/Library/Logs/silo/agent.stderr.log"))
+	golden(t, "launchd.plist", LaunchdPlist(macSpec, "/Users/alice/Library/Logs/silo/agent.stderr.log"))
 	plain := macSpec
 	plain.Home, plain.SetEnv = "", false
-	golden(t, "launchd-default.plist", LaunchdPlist(plain, "/Users/lain/Library/Logs/silo/agent.stderr.log"))
+	golden(t, "launchd-default.plist", LaunchdPlist(plain, "/Users/alice/Library/Logs/silo/agent.stderr.log"))
 }
 
 func TestGoldenSystemdUnit(t *testing.T) {
-	golden(t, "silo-agent.service", SystemdUnit(Spec{Exe: "/home/lain/my bin/silo-agent", Home: `/home/lain/100%"silo"`}))
+	golden(t, "silo-agent.service", SystemdUnit(Spec{Exe: "/home/alice/my bin/silo-agent", Home: `/home/alice/100%"silo"`}))
 }
 
 func TestWindowsRunValue(t *testing.T) {
 	got := WindowsRunValue(`C:\Program Files\Silo\silo-agentw.exe`,
-		[]string{"--home", `C:\Users\Lain\silo "dev"\`, "run", "--log-file", `C:\Users\Lain\AppData\Local\silo\agent.log`})
-	want := `"C:\Program Files\Silo\silo-agentw.exe" --home "C:\Users\Lain\silo \"dev\"\\" run --log-file C:\Users\Lain\AppData\Local\silo\agent.log`
+		[]string{"--home", `C:\Users\Alice\silo "dev"\`, "run", "--log-file", `C:\Users\Alice\AppData\Local\silo\agent.log`})
+	want := `"C:\Program Files\Silo\silo-agentw.exe" --home "C:\Users\Alice\silo \"dev\"\\" run --log-file C:\Users\Alice\AppData\Local\silo\agent.log`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -115,7 +115,10 @@ func newLaunchd(t *testing.T, r *fakeRunner) *Launchd {
 	t.Helper()
 	spec := macSpec
 	spec.Home = ""
-	return &Launchd{Spec: spec, UserHome: t.TempDir(), UID: 501, Runner: r, Sleep: func(time.Duration) {}}
+	home := t.TempDir()
+	// Install creates the log directory: keep it inside the test's home, never a real path.
+	spec.LogFile = filepath.Join(home, "Library", "Logs", "silo", "agent.log")
+	return &Launchd{Spec: spec, UserHome: home, UID: 501, Runner: r, Sleep: func(time.Duration) {}}
 }
 
 func TestLaunchdInstall(t *testing.T) {

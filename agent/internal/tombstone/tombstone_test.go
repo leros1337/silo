@@ -37,7 +37,7 @@ func newRig(t *testing.T, withGrant bool) *rig {
 	dir := t.TempDir()
 	r.store, _ = store.Open(filepath.Join(dir, "phones.json"))
 	r.tombs = &Store{Path: filepath.Join(dir, "tombstones.json")}
-	p := store.Phone{ID: r.phone.ID(), Name: "Lain's iPhone", KEM: r.phone.KEMPublic(), Sig: r.phone.SigPublic(),
+	p := store.Phone{ID: r.phone.ID(), Name: "Alice's iPhone", KEM: r.phone.KEMPublic(), Sig: r.phone.SigPublic(),
 		Keys: []store.Key{{Name: "k", Blob: []byte("b"), Policy: msg.PolicyUserPresence}}}
 	if withGrant {
 		g, _ := msg.SignGrant(r.phone, r.desktop.ID(), t0)

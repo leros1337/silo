@@ -63,7 +63,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, now: time.Unix(1764800000, 0), broker: &fakeBroker{pending: map[string]string{}}}
 	f.desktop, _ = proto.GenerateIdentity()
-	f.phone, _ = testphone.New("Lain's iPhone")
+	f.phone, _ = testphone.New("Alice's iPhone")
 	f.phone.Now = func() time.Time { return f.now }
 	dir := t.TempDir()
 	f.store, _ = store.Open(filepath.Join(dir, "phones.json"))
@@ -172,7 +172,7 @@ func TestPairConfirmStoresPhone(t *testing.T) {
 	f := newFixture(t)
 	f.pair()
 	p, ok := f.store.Get(f.phone.ID())
-	if !ok || p.Name != "Lain's iPhone" || len(p.Keys) != 1 || !bytes.Equal(p.Keys[0].Blob, f.phone.KeyBlob()) ||
+	if !ok || p.Name != "Alice's iPhone" || len(p.Keys) != 1 || !bytes.Equal(p.Keys[0].Blob, f.phone.KeyBlob()) ||
 		p.Grant == nil || p.Grant.Desktop != f.desktop.ID() || p.PairedAt.Unix() != f.now.Unix() {
 		t.Fatalf("stored %+v", p)
 	}

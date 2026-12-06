@@ -54,7 +54,7 @@ func TestSignResponseVariants(t *testing.T) {
 }
 
 func TestPairConfirmParses(t *testing.T) {
-	s := `{"secret":"AAEC","phone":{"id":"pid","name":"Lain's iPhone","kem":"BA","sig":"BQ"},"keys":[{"name":"GitHub","blob":"Bg","policy":"biometry"}],` +
+	s := `{"secret":"AAEC","phone":{"id":"pid","name":"Alice's iPhone","kem":"BA","sig":"BQ"},"keys":[{"name":"GitHub","blob":"Bg","policy":"biometry"}],` +
 		`"grant":{"v":1,"phone":"pid","desktop":"did","iat":1764800000,"sig":"AQ"}}`
 	var p PairConfirm
 	if err := json.Unmarshal([]byte(s), &p); err != nil {
@@ -65,7 +65,7 @@ func TestPairConfirmParses(t *testing.T) {
 		t.Fatalf("parsed %+v", p)
 	}
 	var u PhoneUpdate
-	if err := json.Unmarshal([]byte(s), &u); err != nil || u.Phone.Name != "Lain's iPhone" {
+	if err := json.Unmarshal([]byte(s), &u); err != nil || u.Phone.Name != "Alice's iPhone" {
 		t.Fatalf("phone_update parse: %v %+v", err, u)
 	}
 }
