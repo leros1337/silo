@@ -126,9 +126,20 @@ ios-build: ios-project ## Build for a generic simulator (compile check)
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration $(CONFIG) \
 		-destination 'generic/platform=iOS Simulator' -derivedDataPath $(DERIVED) build $(XCBEAUTIFY)
 
-# Full signing needs an Apple ID in Xcode > Settings > Accounts (automatic
-# provisioning registers push, app group and time-sensitive capabilities).
-# Preview signing uses the team wildcard profile and Config/Preview.entitlements.
+# Full signing without an Apple ID in Xcode: the App Store Connect API key in ios/Config/Local.xcconfig
+# (ASC_KEY_ID, ASC_ISSUER_ID; file in ~/.appstoreconnect/private_keys/) lets xcodebuild create the
+# profiles and use Apple's cloud signing. Needs the App IDs and App Group (local notes: ios/TESTFLIGHT.md, gitignored).
+# Preview signing uses the team wildcard profile and Config/Preview.entitlements (no push).
+LOCAL_XCCONFIG := $(IOS_DIR)/Config/Local.xcconfig
+ASC_KEY_ID     := $(shell sed -nE 's/^ASC_KEY_ID *= *([A-Z0-9]+).*/\1/p' $(LOCAL_XCCONFIG) 2>/dev/null)
+ASC_ISSUER_ID  := $(shell sed -nE 's/^ASC_ISSUER_ID *= *([0-9a-fA-F-]+).*/\1/p' $(LOCAL_XCCONFIG) 2>/dev/null)
+ASC_KEY_PATH   ?= $(HOME)/.appstoreconnect/private_keys/AuthKey_$(ASC_KEY_ID).p8
+ASC_AUTH        = -allowProvisioningUpdates -authenticationKeyPath $(ASC_KEY_PATH) \
+                  -authenticationKeyID $(ASC_KEY_ID) -authenticationKeyIssuerID $(ASC_ISSUER_ID)
+ASC_CHECK       = test -n "$(ASC_KEY_ID)" -a -n "$(ASC_ISSUER_ID)" || { echo "set ASC_KEY_ID and ASC_ISSUER_ID in $(LOCAL_XCCONFIG)"; exit 1; }; \
+                  test -f "$(ASC_KEY_PATH)" || { echo "no API key file at $(ASC_KEY_PATH)"; exit 1; }
+IOS_VERSION     = $(shell awk '$$1 == "MARKETING_VERSION:" { gsub(/"/, "", $$2); print $$2; exit }' $(IOS_DIR)/project.yml)
+IOS_BUILD       = $(shell awk '$$1 == "CURRENT_PROJECT_VERSION:" { gsub(/"/, "", $$2); print $$2; exit }' $(IOS_DIR)/project.yml)
 PREVIEW_SIGNING := CODE_SIGN_STYLE=Automatic \
 	CODE_SIGN_ENTITLEMENTS=$(abspath $(IOS_DIR)/Config/Preview.entitlements)
 
@@ -145,8 +156,9 @@ define install_on_device
 endef
 
 .PHONY: ios-device
-ios-device: ios-project ## Full build (push, app group) → install + launch on DEVICE
-	@$(call install_on_device,-allowProvisioningUpdates)
+ios-device: ios-project ## Full build (push, app group) via the API key → install + launch on DEVICE
+	@$(ASC_CHECK)
+	@$(call install_on_device,$(ASC_AUTH) -allowProvisioningDeviceRegistration CODE_SIGN_STYLE=Automatic)
 
 .PHONY: ios-preview
 ios-preview: ios-project ## UI preview build (wildcard profile, no push) → DEVICE
@@ -160,6 +172,36 @@ ios-sim: ios-project ## Build and run in SIMULATOR="iPhone 17"
 		-destination "platform=iOS Simulator,name=$(SIMULATOR)" -derivedDataPath $(DERIVED) build $(XCBEAUTIFY)
 	xcrun simctl install "$(SIMULATOR)" "$(DERIVED)/Build/Products/$(CONFIG)-iphonesimulator/Silo.app"
 	xcrun simctl launch "$(SIMULATOR)" "$(BUNDLE_ID)"
+
+.PHONY: ios-version ios-bump-build ios-testflight
+ios-version: ## Show the iOS marketing version and last build number
+	@echo "version $(IOS_VERSION), last build $(IOS_BUILD)"
+
+ios-bump-build: ## Raise CURRENT_PROJECT_VERSION in ios/project.yml by 1
+	@awk '!done && $$1 == "CURRENT_PROJECT_VERSION:" { n = $$2; gsub(/"/, "", n); sub(/:.*/, ": \"" (n + 1) "\""); done = 1 } { print }' \
+		$(IOS_DIR)/project.yml > $(IOS_DIR)/project.yml.tmp && mv $(IOS_DIR)/project.yml.tmp $(IOS_DIR)/project.yml
+	@echo "build number raised to $$(awk '$$1 == "CURRENT_PROJECT_VERSION:" { gsub(/"/, "", $$2); print $$2; exit }' $(IOS_DIR)/project.yml)"
+
+TF_ARCHIVE := $(IOS_DIR)/build/Silo-TestFlight.xcarchive
+TF_EXPORT  := $(IOS_DIR)/build/TestFlight
+ios-testflight: ## Bump build, archive Release, sign (cloud) and upload to App Store Connect / TestFlight
+	@$(ASC_CHECK)
+	@$(MAKE) --no-print-directory ios-bump-build
+	@$(MAKE) --no-print-directory ios-project
+	@rm -rf $(TF_ARCHIVE) $(TF_EXPORT)
+	set -euo pipefail; xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release \
+		-destination 'generic/platform=iOS' -archivePath $(TF_ARCHIVE) -derivedDataPath $(DERIVED)/TestFlight \
+		$(ASC_AUTH) CODE_SIGN_STYLE=Automatic archive $(XCBEAUTIFY)
+	set -euo pipefail; xcodebuild -exportArchive -archivePath $(TF_ARCHIVE) -exportPath $(TF_EXPORT) \
+		-exportOptionsPlist $(IOS_DIR)/Config/ExportOptions-TestFlight.plist $(ASC_AUTH) $(XCBEAUTIFY)
+	@build=$$(awk '$$1 == "CURRENT_PROJECT_VERSION:" { gsub(/"/, "", $$2); print $$2; exit }' $(IOS_DIR)/project.yml); \
+		echo "uploaded Silo $(IOS_VERSION) ($$build): App Store Connect › TestFlight shows it once processed"
+
+.PHONY: ios-archive-check
+ios-archive-check: ios-project ## Compile a Release archive without signing (catches Release-only issues)
+	set -euo pipefail; xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release \
+		-destination 'generic/platform=iOS' -archivePath $(DERIVED)/check.xcarchive -derivedDataPath $(DERIVED)/ArchiveCheck \
+		CODE_SIGNING_ALLOWED=NO archive $(XCBEAUTIFY)
 
 .PHONY: ios-devices
 ios-devices: ## List paired devices

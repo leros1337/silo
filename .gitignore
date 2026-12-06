@@ -47,3 +47,6 @@ relayd/dist/
 relayd/data/
 *.db
 relay/.dev.vars.bak
+
+# Local release notes (account-specific IDs)
+ios/TESTFLIGHT.md

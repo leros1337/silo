@@ -4,3 +4,9 @@ DEVELOPMENT_TEAM = ABCDE12345
 // Reverse-DNS prefix you own. App: $(BUNDLE_ID_PREFIX).silo,
 // NSE: $(BUNDLE_ID_PREFIX).silo.notification, app group: group.$(BUNDLE_ID_PREFIX).silo
 BUNDLE_ID_PREFIX = pro.neechan
+
+// App Store Connect API key used by `make ios-device` and `make ios-testflight` to sign
+// (automatic provisioning + Apple cloud signing) and upload, with no Apple ID in Xcode.
+// The key needs the Admin role; its file lives at ~/.appstoreconnect/private_keys/AuthKey_<ID>.p8.
+ASC_KEY_ID = ABCDE12345
+ASC_ISSUER_ID = 00000000-0000-0000-0000-000000000000
