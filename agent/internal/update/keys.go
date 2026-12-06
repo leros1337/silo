@@ -11,4 +11,6 @@ package update
 // put the printed private key into the GitHub `release` environment secret
 // SILO_RELEASE_SIGNING_KEY and the public key here. To rotate, add the new
 // key, release once signed with the old key, then drop the old one.
-var releaseKeys = []string{}
+var releaseKeys = []string{
+	"cal1LmO816tUqr7OPnGU19ZBWTMmNh8WnhXrnGOfo6U=", // 2026-12-06, 1Password "Silo release signing key (ed25519)"
+}
