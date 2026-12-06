@@ -162,7 +162,7 @@ returning it to the SSH client.
 {
   "secret": "<b64u 32 bytes from the QR code>",
   "phone": {
-    "id": "<device id>", "name": "Lain's iPhone",
+    "id": "<device id>", "name": "Alice's iPhone",
     "kem": "<b64u x963>", "sig": "<b64u x963>"
   },
   "keys": [ { "name": "GitHub", "blob": "<b64u SSH public key blob>", "policy": "user_presence" },
@@ -326,7 +326,7 @@ as a big-endian uint32, `mod 1_000_000`, zero-padded to 6 digits, shown as
    deviceID(phone.sig)`, `sig` verifies with `phone.sig`, and `secret` matches
    in constant time, is unexpired and unused. It does **not** store the phone
    yet: it marks the pairing session as awaiting confirmation.
-4. `silo-agent pair` prints: `Phone "Lain's iPhone" (fingerprint
+4. `silo-agent pair` prints: `Phone "Alice's iPhone" (fingerprint
    9B18-5973-2A8B-DA0E) wants to pair. Code: 823 662. Does your phone show the
    same code? [y/N]`. Anything but `y`/`yes` declines. The prompt times out
    after 120 s (decline). `--yes` skips the prompt for scripted setups and

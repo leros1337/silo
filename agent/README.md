@@ -152,7 +152,7 @@ above the QR code. The phone shows it too, so you can check you are pairing
 the right computer. After the phone scans the code, the agent asks:
 
 ```
-Phone "Lain's iPhone" (fingerprint 9B18-5973-2A8B-DA0E) wants to pair. Code: 823 662. Does your phone show the same code? [y/N]
+Phone "Alice's iPhone" (fingerprint 9B18-5973-2A8B-DA0E) wants to pair. Code: 823 662. Does your phone show the same code? [y/N]
 ```
 
 Only `y` / `yes` pairs. Anything else, no answer within 120 s, or Ctrl-D
