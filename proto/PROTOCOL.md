@@ -241,17 +241,28 @@ in four dash-separated groups, e.g. `6020-0D67-F930-6555`.
 as a big-endian uint32, `mod 1_000_000`, zero-padded to 6 digits, shown as
 `823 662`. Vectors: `proto/vectors/pairing.json`.
 
-1. `silo-agent pair` generates `secret` (32 random bytes, single use, 5 min
+1. `silo-agent pair` generates `secret` (**16** random bytes, single use, 5 min
    expiry), prints the desktop's name and **fingerprint**, and shows a QR code
-   containing `silo://pair?p=<b64u(JSON)>`:
+   (drawn in the terminal; `--png` opens it as an image with the Silo logo)
+   containing the **pairing link** `silo://p/<b64u(bytes)>` (~175 characters):
 
-   ```json
-   { "v": 1, "id": "<desktop id>", "name": "mac-studio", "os": "darwin",
-     "kem": "<b64u x963>", "sig": "<b64u x963>",
-     "endpoints": ["http://100.101.102.103:7465", "http://mac-studio.tail1234.ts.net:7465"],
-     "relay": "https://silo-relay.neechan.pro",
-     "secret": "<b64u 32 bytes>", "exp": 1764800300 }
-   ```
+   | Bytes | Field |
+   |---|---|
+   | 1 | version `0x02` |
+   | 1 | flags: bits 0–1 relay (0 none · 1 default `https://silo-relay.neechan.pro` · 2 custom URL follows), bit 2 endpoint follows, bits 4–5 OS (0 unknown · 1 darwin · 2 windows · 3 linux) |
+   | 4 | `exp`, uint32 big-endian unix seconds |
+   | 16 | `secret` |
+   | 33 | `sig` public key, compressed P-256; the desktop `id` is `deviceID(sig)` |
+   | 33 | `kem` public key, compressed P-256 |
+   | 1+n | `name` (length byte, UTF-8, ≤ 64 bytes) |
+   | 1+n | custom relay URL (only if relay = 2; length byte, ≤ 200 bytes) |
+   | 1+n | one endpoint URL (only if bit 2; length byte, ≤ 200 bytes) |
+
+   Unknown flag bits, a different version, invalid points or trailing bytes
+   are rejected. The QR carries at most one endpoint (preferably a Tailscale
+   IPv4 address); the phone receives the live endpoint list with every
+   request. Vectors: `proto/vectors/pairing_compact.json` (deterministic: every
+   implementation must produce exactly these links).
 
 2. The phone checks `id == deviceID(sig)` and shows the desktop's name and
    fingerprint with the warning "Only pair computers you own. Check that this
@@ -449,6 +460,13 @@ then the relay stash, with the same fallback rules as replies, and then
 processes it exactly like an envelope that arrived in the push. `fetch` is
 unauthenticated metadata: the phone only uses it to locate the envelope, and
 must check that the fetched envelope's `from`/`to`/`id`/`kind` match it.
+
+`fetch` travels **unencrypted** through the relay and APNs. To keep the
+desktop's network addresses (e.g. its Tailscale IPs) out of them, the desktop
+sends `"endpoints": []` whenever the relay stash succeeded, and names its
+endpoints only when the stash failed and the outbox is the only source. The
+field is always present (possibly empty); this is an exception to the
+omit-empty rule of §3.4, for compatibility with relays that validate it.
 
 Because `fetch.endpoints` is unauthenticated, the phone contacts only
 Tailscale addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), `*.ts.net`

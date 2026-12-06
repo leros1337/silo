@@ -1,12 +1,9 @@
 // Package msg defines the plaintext JSON payloads carried inside Silo
-// envelopes (PROTOCOL.md §4) and the pairing QR payload (§5).
+// envelopes (PROTOCOL.md §4) and the pairing link payload (§5).
 package msg
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
-	"net/url"
+	"strings"
 
 	"github.com/leros1337/silo/proto/go/proto"
 )
@@ -147,7 +144,8 @@ type PhoneUpdate struct {
 	Grant *Grant    `json:"grant,omitempty"`
 }
 
-// PairPayload is the JSON inside the pairing QR code (§5).
+// PairPayload is what the pairing link (§5) carries. The JSON tags are only
+// used by the test vectors; on the wire it is the compact binary form.
 type PairPayload struct {
 	V         int       `json:"v"`
 	ID        string    `json:"id"`
@@ -161,36 +159,12 @@ type PairPayload struct {
 	Exp       int64     `json:"exp"`
 }
 
-// URL renders silo://pair?p=<b64u(JSON)>.
-func (p PairPayload) URL() (string, error) {
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return "", err
-	}
-	return "silo://pair?p=" + proto.EncodeB64(raw), nil
-}
-
-var errPairURL = errors.New("msg: not a silo://pair URL")
-
-// ParsePairURL is the inverse of PairPayload.URL.
+// ParsePairURL parses a silo://p/ pairing link (see compact.go).
 func ParsePairURL(s string) (PairPayload, error) {
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "silo" || u.Host != "pair" {
-		return PairPayload{}, errPairURL
+	if !strings.HasPrefix(s, compactPrefix) {
+		return PairPayload{}, errCompact
 	}
-	p := u.Query().Get("p")
-	if p == "" {
-		return PairPayload{}, errPairURL
-	}
-	raw, err := proto.DecodeB64(p)
-	if err != nil {
-		return PairPayload{}, fmt.Errorf("%w: %v", errPairURL, err)
-	}
-	var out PairPayload
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return PairPayload{}, fmt.Errorf("%w: %v", errPairURL, err)
-	}
-	return out, nil
+	return parseCompact(s)
 }
 
 // PolicyLabel is a short human-readable description of a key policy.

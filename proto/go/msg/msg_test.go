@@ -84,30 +84,6 @@ func TestPhoneRecordsCarryNoTokenAndOmitMissingGrant(t *testing.T) {
 	}
 }
 
-func TestPairPayloadURLRoundTrip(t *testing.T) {
-	p := PairPayload{V: 1, ID: "id", Name: "mac", OS: "darwin", KEM: []byte{4}, Sig: []byte{4, 5},
-		Endpoints: []string{"http://100.1.2.3:7465"}, Relay: "https://r.example", Secret: []byte{7}, Exp: 1764800300}
-	u, err := p.URL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(u, "silo://pair?p=") {
-		t.Fatalf("url %s", u)
-	}
-	back, err := ParsePairURL(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if back.ID != "id" || back.Exp != p.Exp || back.Relay != p.Relay || string(back.Secret) != string(p.Secret) {
-		t.Fatalf("round trip %+v", back)
-	}
-	for _, bad := range []string{"https://pair?p=x", "silo://pair", "silo://pair?p=!!", "silo://other?p=e30"} {
-		if _, err := ParsePairURL(bad); err == nil {
-			t.Fatalf("expected error for %q", bad)
-		}
-	}
-}
-
 func TestOptionalFieldsAreOmitted(t *testing.T) {
 	raw, _ := json.Marshal(PairPayload{V: 1, Endpoints: []string{}})
 	if strings.Contains(string(raw), "relay") {

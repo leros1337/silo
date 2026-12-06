@@ -1,0 +1,56 @@
+{
+  "cases": [
+    {
+      "name": "default relay + endpoint (macOS)",
+      "payload": {
+        "v": 1,
+        "id": "YCANZ_kwZVU408s7byxxdA",
+        "name": "mac-studio",
+        "os": "darwin",
+        "kem": "BDufoBjIMatQM3nag38XuvsvhDgoykW4KPmRtf8FsPFa9weJRoa5KoSsTHm8HhwAdFhEuX1r5OnrMF_psnGqk_c",
+        "sig": "BMI7Osz0juh3kuxxdPZngOJ2dTdr3GEDuJP3h9Hn5DuQv7vT3YXPw4J6_iBjeEbastQxRu6KtBBn-R6Kla6cGLU",
+        "endpoints": [
+          "http://100.64.0.10:7465"
+        ],
+        "relay": "https://silo-relay.neechan.pro",
+        "secret": "WlpaWlpaWlpaWlpaWlpaWg",
+        "exp": 1764800300
+      },
+      "url": "silo://p/AhVpMLcsWlpaWlpaWlpaWlpaWlpaWgPCOzrM9I7od5LscXT2Z4DidnU3a9xhA7iT94fR5-Q7kAM7n6AYyDGrUDN52oN_F7r7L4Q4KMpFuCj5kbX_BbDxWgptYWMtc3R1ZGlvF2h0dHA6Ly8xMDAuNjQuMC4xMDo3NDY1"
+    },
+    {
+      "name": "custom relay, no endpoint (Windows)",
+      "payload": {
+        "v": 1,
+        "id": "YCANZ_kwZVU408s7byxxdA",
+        "name": "mac-studio",
+        "os": "windows",
+        "kem": "BDufoBjIMatQM3nag38XuvsvhDgoykW4KPmRtf8FsPFa9weJRoa5KoSsTHm8HhwAdFhEuX1r5OnrMF_psnGqk_c",
+        "sig": "BMI7Osz0juh3kuxxdPZngOJ2dTdr3GEDuJP3h9Hn5DuQv7vT3YXPw4J6_iBjeEbastQxRu6KtBBn-R6Kla6cGLU",
+        "endpoints": [],
+        "relay": "https://relay.example.com",
+        "secret": "WlpaWlpaWlpaWlpaWlpaWg",
+        "exp": 1764800300
+      },
+      "url": "silo://p/AiJpMLcsWlpaWlpaWlpaWlpaWlpaWgPCOzrM9I7od5LscXT2Z4DidnU3a9xhA7iT94fR5-Q7kAM7n6AYyDGrUDN52oN_F7r7L4Q4KMpFuCj5kbX_BbDxWgptYWMtc3R1ZGlvGWh0dHBzOi8vcmVsYXkuZXhhbXBsZS5jb20"
+    },
+    {
+      "name": "no relay, endpoint only (Linux, UTF-8 name)",
+      "payload": {
+        "v": 1,
+        "id": "YCANZ_kwZVU408s7byxxdA",
+        "name": "Лаборатория",
+        "os": "linux",
+        "kem": "BDufoBjIMatQM3nag38XuvsvhDgoykW4KPmRtf8FsPFa9weJRoa5KoSsTHm8HhwAdFhEuX1r5OnrMF_psnGqk_c",
+        "sig": "BMI7Osz0juh3kuxxdPZngOJ2dTdr3GEDuJP3h9Hn5DuQv7vT3YXPw4J6_iBjeEbastQxRu6KtBBn-R6Kla6cGLU",
+        "endpoints": [
+          "http://100.64.0.10:7465"
+        ],
+        "secret": "WlpaWlpaWlpaWlpaWlpaWg",
+        "exp": 1764800300
+      },
+      "url": "silo://p/AjRpMLcsWlpaWlpaWlpaWlpaWlpaWgPCOzrM9I7od5LscXT2Z4DidnU3a9xhA7iT94fR5-Q7kAM7n6AYyDGrUDN52oN_F7r7L4Q4KMpFuCj5kbX_BbDxWhbQm9Cw0LHQvtGA0LDRgtC-0YDQuNGPF2h0dHA6Ly8xMDAuNjQuMC4xMDo3NDY1"
+    }
+  ],
+  "description": "Silo v1 compact pairing links (PROTOCOL.md §5). Desktop identity as in envelope.json. Encoding is deterministic: implementations must produce exactly these URLs and parse them back to the payload (id derived from sig)."
+}
