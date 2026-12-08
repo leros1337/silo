@@ -4,10 +4,11 @@
 
 <h1 align="center">Silo</h1>
 
-<p align="center">Your iPhone as a hardware SSH key.<br><sub>Desktop agent: <a href="https://github.com/leros1337/silo/releases/latest"><b>released</b></a> · iPhone app: <b>in development</b> (closed beta)</sub></p>
+<p align="center">Your iPhone as a hardware SSH key.<br><sub>Desktop agent: <a href="https://github.com/leros1337/silo/releases/latest"><b>released</b></a> · iPhone app: <a href="https://testflight.apple.com/join/VhnyCNsA"><b>public beta on TestFlight</b></a></sub></p>
 
 <p align="center">
   <a href="https://github.com/leros1337/silo/releases/latest"><img alt="agent release" src="https://img.shields.io/github/v/release/leros1337/silo?style=flat-square&label=agent&filter=agent%2Fv*"></a>
+  <a href="https://testflight.apple.com/join/VhnyCNsA"><img alt="iPhone app on TestFlight" src="https://img.shields.io/badge/iPhone%20app-TestFlight%20beta-3F5FD8?style=flat-square&logo=apple&logoColor=white"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/license-MIT-3F5FD8?style=flat-square"></a>
   <a href="https://silo.neechan.pro"><img alt="website" src="https://img.shields.io/badge/web-silo.neechan.pro-3F5FD8?style=flat-square"></a>
 </p>
@@ -19,6 +20,12 @@ the phone, which tells you what is being signed. You approve it with Face ID.
 
 Inspired by [Secretive](https://github.com/maxgoedjen/secretive) (MIT); parts of
 its SSH and Secure Enclave code are forked into `ios/SiloKit`.
+
+## Get the iPhone app
+
+The iPhone app is in public beta on TestFlight (iOS 18 or later). Install Apple's
+free [TestFlight](https://apps.apple.com/app/testflight/id899247664) app, then open
+the invitation: **[testflight.apple.com/join/VhnyCNsA](https://testflight.apple.com/join/VhnyCNsA)**.
 
 ## Install the agent
 
@@ -35,7 +42,7 @@ silo-agent pair               # scan the QR code with the Silo iPhone app
 silo-agent ssh-config install # optional: IdentityAgent in ~/.ssh/config
 ```
 
-Pairing needs the iPhone app, which is in closed beta and not public yet. The
+Pairing needs the iPhone app from the [TestFlight beta](https://testflight.apple.com/join/VhnyCNsA). The
 full guide (updates, removal, Windows details) is at
 [silo.neechan.pro/en/install](https://silo.neechan.pro/en/install/), and every
 command is described in [`agent/README.md`](agent/README.md).
