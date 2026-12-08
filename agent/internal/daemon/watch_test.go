@@ -83,7 +83,9 @@ func (f *fakeNet) serving(addr string) bool {
 	if l == nil {
 		return false
 	}
-	c := http.Client{Timeout: time.Second}
+	// A fresh connection every time: a pooled keep-alive connection would
+	// still reach a server whose listener is already closed.
+	c := http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	resp, err := c.Get("http://" + l.Addr().String() + "/v1/health")
 	if err != nil {
 		return false

@@ -80,6 +80,14 @@ func (s *inboxSet) startLocked(key string, ip netip.Addr, l net.Listener) {
 		if err == nil || errors.Is(err, http.ErrServerClosed) {
 			return
 		}
+		if errors.Is(err, net.ErrClosed) {
+			s.mu.Lock()
+			removed := s.servers[key] != e
+			s.mu.Unlock()
+			if removed {
+				return // closed by refresh, before or while Serve started
+			}
+		}
 		s.log.Warn("inbox listener failed", "addr", key, "err", err)
 		if static {
 			if s.fatal != nil {
@@ -128,6 +136,10 @@ func (s *inboxSet) apply(info tailnet.Info) {
 		}
 		delete(s.servers, key)
 		s.log.Info("inbox address gone, closing listener", "addr", key)
+		// Stop accepting now, so the port is free and no new request lands
+		// on the old address once Refresh returns; Shutdown below only
+		// drains the connections already open.
+		_ = e.l.Close()
 		s.wg.Add(1)
 		go func() { // let in-flight requests finish briefly
 			defer s.wg.Done()
