@@ -173,7 +173,7 @@ func restartSystemdUnit(ctx context.Context, out io.Writer) error {
 	}
 	s := &service.Systemd{ConfigHome: cfgHome, Runner: service.ExecRunner{}}
 	if _, err := os.Stat(s.UnitPath()); err != nil {
-		fmt.Fprintf(out, "No systemd user unit installed: restart any running `silo-agent run` to use the new version\n")
+		fmt.Fprintf(out, "No systemd user unit installed: restart any running `silo-agent start` to use the new version\n")
 		return nil
 	}
 	return s.Restart(ctx, out)

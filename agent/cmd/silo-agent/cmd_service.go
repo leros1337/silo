@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,6 +56,11 @@ func cmdService(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Windows restarts whatever serves the pipe; launchd and systemd can
+	// only restart what they started.
+	if sub == "restart" && runtime.GOOS != "windows" && !mgr.Installed() {
+		return errNotInstalled
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	switch sub {
@@ -67,6 +73,17 @@ func cmdService(e *env, args []string) error {
 	default:
 		return mgr.Status(ctx, e.stdout)
 	}
+}
+
+var errNotInstalled = errors.New("the agent is not set up to start at login, so there is nothing to restart: " +
+	"stop the running `silo-agent start` (Ctrl-C) and start it again, or run `silo-agent service install`")
+
+// cmdRestart is `service restart`, for after an update or a config change.
+func cmdRestart(e *env, args []string) error {
+	if len(args) > 0 && args[0] != "-h" && args[0] != "--help" {
+		return usageError{"usage: silo-agent restart"}
+	}
+	return cmdService(e, append([]string{"restart"}, args...))
 }
 
 func serviceManager(spec service.Spec) (service.Manager, error) {

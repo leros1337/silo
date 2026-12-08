@@ -55,8 +55,8 @@ func TestGoldenSystemdUnit(t *testing.T) {
 
 func TestWindowsRunValue(t *testing.T) {
 	got := WindowsRunValue(`C:\Program Files\Silo\silo-agentw.exe`,
-		[]string{"--home", `C:\Users\Alice\silo "dev"\`, "run", "--log-file", `C:\Users\Alice\AppData\Local\silo\agent.log`})
-	want := `"C:\Program Files\Silo\silo-agentw.exe" --home "C:\Users\Alice\silo \"dev\"\\" run --log-file C:\Users\Alice\AppData\Local\silo\agent.log`
+		[]string{"--home", `C:\Users\Alice\silo "dev"\`, "start", "--log-file", `C:\Users\Alice\AppData\Local\silo\agent.log`})
+	want := `"C:\Program Files\Silo\silo-agentw.exe" --home "C:\Users\Alice\silo \"dev\"\\" start --log-file C:\Users\Alice\AppData\Local\silo\agent.log`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -64,10 +64,10 @@ func TestWindowsRunValue(t *testing.T) {
 
 func TestArgs(t *testing.T) {
 	got := Args(Spec{Home: "/h", LogFile: "/l"}, "--launchd-setenv")
-	if want := []string{"--home", "/h", "run", "--log-file", "/l", "--launchd-setenv"}; !slices.Equal(got, want) {
+	if want := []string{"--home", "/h", "start", "--log-file", "/l", "--launchd-setenv"}; !slices.Equal(got, want) {
 		t.Fatalf("%v", got)
 	}
-	if got := Args(Spec{}); !slices.Equal(got, []string{"run"}) {
+	if got := Args(Spec{}); !slices.Equal(got, []string{"start"}) {
 		t.Fatalf("%v", got)
 	}
 }
@@ -339,7 +339,7 @@ func TestWindowsInstallPrefersAgentW(t *testing.T) {
 	if err := w.Install(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
-	want := `C:\Tools\silo\silo-agentw.exe run --log-file C:\Users\L\AppData\Local\silo\agent.log`
+	want := `C:\Tools\silo\silo-agentw.exe start --log-file C:\Users\L\AppData\Local\silo\agent.log`
 	if h.run[RunValueName] != want || len(h.started) != 1 || h.started[0] != want {
 		t.Fatalf("run=%q started=%v", h.run[RunValueName], h.started)
 	}

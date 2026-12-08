@@ -49,7 +49,7 @@ func Args(s Spec, extra ...string) []string {
 	if s.Home != "" {
 		a = append(a, "--home", s.Home)
 	}
-	a = append(a, "run")
+	a = append(a, "start")
 	if s.LogFile != "" {
 		a = append(a, "--log-file", s.LogFile)
 	}

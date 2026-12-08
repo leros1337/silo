@@ -1,4 +1,4 @@
-// Package logfile is a minimal size-rotating log writer for `run --log-file`.
+// Package logfile is a minimal size-rotating log writer for `start --log-file`.
 package logfile
 
 import (

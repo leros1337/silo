@@ -1,5 +1,5 @@
 // Package daemon wires the agent together: local agent listener, inbox HTTP
-// server(s), relay WebSocket, broker and store. `silo-agent run` and the
+// server(s), relay WebSocket, broker and store. `silo-agent start` and the
 // end-to-end tests both use it.
 package daemon
 

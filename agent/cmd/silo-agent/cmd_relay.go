@@ -186,8 +186,8 @@ var restartAgent = func(e *env, cfg config.Config) {
 	}
 	if c, err := listener.Dial(cfg.AgentAddress(), time.Second); err == nil {
 		_ = c.Close()
-		fmt.Fprintf(e.stdout, "\nRestart the running agent (`silo-agent run`) so it connects to the new relay.\n")
+		fmt.Fprintf(e.stdout, "\nRestart the running agent so it connects to the new relay (stop `silo-agent start` and start it again).\n")
 		return
 	}
-	fmt.Fprintf(e.stdout, "\nStart the agent (`silo-agent service install` or `silo-agent run`); it delivers what is still pending.\n")
+	fmt.Fprintf(e.stdout, "\nStart the agent (`silo-agent service install` or `silo-agent start`); it delivers what is still pending.\n")
 }

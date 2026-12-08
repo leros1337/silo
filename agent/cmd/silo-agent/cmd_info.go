@@ -161,7 +161,7 @@ func cmdStatus(e *env, args []string) error {
 	if r.Agent.Running {
 		e.printf("  agent:   %s (running, %d key(s))\n", r.Agent.Address, r.Agent.Keys)
 	} else {
-		e.printf("  agent:   %s (not running; start `silo-agent run`)\n", r.Agent.Address)
+		e.printf("  agent:   %s (not running; `silo-agent start` or `silo-agent service install`)\n", r.Agent.Address)
 	}
 	source := "computed now"
 	if r.Inbox.Live {

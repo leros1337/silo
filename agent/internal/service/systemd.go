@@ -63,9 +63,9 @@ func systemdError(what string, out []byte, err error) error {
 	e := cmdError(what, out, err)
 	switch {
 	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("%w\n  this system has no systemd: start `silo-agent run` from your session's autostart (e.g. ~/.config/autostart) or your init system", e)
+		return fmt.Errorf("%w\n  this system has no systemd: run `silo-agent start` from your session's autostart (e.g. ~/.config/autostart) or your init system", e)
 	case strings.Contains(string(out), "Failed to connect to bus") || strings.Contains(string(out), "DBUS_SESSION_BUS_ADDRESS"):
-		return fmt.Errorf("%w\n  no systemd user session (SSH login without lingering, WSL without systemd, container?): run `loginctl enable-linger $USER` and log in again, or start `silo-agent run` yourself", e)
+		return fmt.Errorf("%w\n  no systemd user session (SSH login without lingering, WSL without systemd, container?): run `loginctl enable-linger $USER` and log in again, or run `silo-agent start` yourself", e)
 	}
 	return e
 }

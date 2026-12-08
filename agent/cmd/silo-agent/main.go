@@ -29,7 +29,8 @@ const usage = `usage: silo-agent [--home DIR] <command> [flags]
 
 commands:
   init      create the desktop identity and config, check the relay (default: public relay)
-  run       run the agent daemon (SSH agent + inbox + relay connection)
+  start     run the agent daemon in the foreground (SSH agent + inbox + relay connection)
+  restart   restart the agent started at login (see service), e.g. after an update or config change
   pair      pair a phone (shows a QR code)
   status    show configuration, daemon and paired phones
   keys      print public keys and git / ssh setup hints
@@ -102,7 +103,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 	}
 	e := &env{dir: dir, stdin: stdinReader, isTTY: stdinIsTTY(), stdout: stdout, stderr: stderr}
 	cmds := map[string]func(*env, []string) error{
-		"init": cmdInit, "run": cmdRun, "pair": cmdPair, "status": cmdStatus,
+		"init": cmdInit, "start": cmdStart, "run": cmdStart, "restart": cmdRestart, "pair": cmdPair, "status": cmdStatus,
 		"keys": cmdKeys, "unpair": cmdUnpair, "version": cmdVersion, "service": cmdService,
 		"update": cmdUpdate, "ssh-config": cmdSSHConfig, "path": cmdPath,
 		"relay": cmdRelay,

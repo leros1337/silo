@@ -50,7 +50,7 @@ func cmdPair(e *env, args []string) error {
 	}
 	if len(in.Endpoints) > 0 {
 		if _, err := firstHealthy(ctx, in.Endpoints, id.ID()); err != nil {
-			fmt.Fprintf(e.stderr, "warning: the daemon is not reachable at %s (%v)\n         start `silo-agent run` first or pairing cannot complete\n",
+			fmt.Fprintf(e.stderr, "warning: the daemon is not reachable at %s (%v)\n         run `silo-agent start` first or pairing cannot complete\n",
 				strings.Join(in.Endpoints, ", "), err)
 		}
 	}
@@ -119,7 +119,7 @@ func cmdPair(e *env, args []string) error {
 			break
 		}
 		if time.Now().After(deadline) {
-			return errors.New("confirmed, but the daemon did not store the phone; is `silo-agent run` running?")
+			return errors.New("confirmed, but the daemon did not store the phone; is `silo-agent start` running?")
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

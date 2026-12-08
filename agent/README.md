@@ -52,7 +52,7 @@ against an ed25519 key compiled into the running binary and the archive
 matches its checksum. The new binary is written next to the old one, must
 answer `version` with the expected version, and then atomically replaces it.
 If the systemd user unit from `service install` exists, it is restarted;
-otherwise restart `silo-agent run` yourself. It refuses to touch binaries
+otherwise restart `silo-agent start` yourself. It refuses to touch binaries
 owned by Homebrew or Nix, development builds (without `--force`), and needs
 write access to the binary's directory (`sudo silo-agent update` for
 `/usr/local/bin`; then run `silo-agent service restart` as your user). On
@@ -63,11 +63,12 @@ be checked by hand: see `RELEASING.md`.
 
 ```sh
 silo-agent init                    # relay defaults to https://silo-relay.neechan.pro (--relay URL|off)
-silo-agent service install [--set-env]                           # start at login (or run `silo-agent run` yourself)
+silo-agent service install [--set-env]                           # start at login (or keep `silo-agent start` running)
 silo-agent pair                                                  # scan the QR, then confirm the code on both screens
 silo-agent ssh-config install [--host github.com]                # optional: IdentityAgent in ~/.ssh/config
 silo-agent keys --email you@example.com                          # public keys + git / SSH_AUTH_SOCK setup
 silo-agent status
+silo-agent restart                                               # restart the login service (after an update or a config change)
 silo-agent relay set https://relay.example.com|off               # move desktop + phones to another relay (no re-pairing)
 ```
 
@@ -268,7 +269,10 @@ uses `identity.json`, and refuses to create a new identity unless
 
 ### Start at login
 
-`silo-agent service install|uninstall|status|restart`. Run it from the
+`silo-agent service install|uninstall|status|restart` (`silo-agent restart`
+is short for `service restart`). The daemon itself is `silo-agent start`;
+`silo-agent run`, its old name, still works because auto-start entries
+written by 0.1 and 0.2 call it. Run it from the
 installed binary, not `go run`. Running `install` again (new flags, new
 binary) replaces the running agent. A Homebrew install is registered through
 its stable `$(brew --prefix)/opt/silo-agent/bin/silo-agent` path, not the
@@ -315,14 +319,14 @@ Caveats per OS:
   SSH) run `loginctl enable-linger $USER`. Without a user manager (SSH login
   without lingering, WSL without systemd, containers) or without systemd at all
   (Alpine/OpenRC, Void/runit), `install` fails with a hint; start
-  `silo-agent run --log-file …` from your session's autostart instead.
+  `silo-agent start --log-file …` from your session's autostart instead.
   `--set-env` is not automated: export `SSH_AUTH_SOCK` in your shell profile,
   or put `SSH_AUTH_SOCK=<socket>` in `~/.config/environment.d/silo.conf` for
   graphical sessions. GNOME's `gcr-ssh-agent` / gnome-keyring may set
   `SSH_AUTH_SOCK` to their own socket and override it
   (`systemctl --user disable --now gcr-ssh-agent.socket`).
 
-`run --log-file PATH` writes logs to a 0600 file, rotated at 5 MiB with one
+`start --log-file PATH` writes logs to a 0600 file, rotated at 5 MiB with one
 `.1` backup.
 
 ### Post-quantum keys (`ssh-mldsa-87`)
@@ -414,7 +418,7 @@ go run ./cmd/silo-agent init --identity-store file --relay http://127.0.0.1:8787
 go run ./cmd/silo-fakephone relay --mode ask
 
 # 3. terminal B: the daemon
-go run ./cmd/silo-agent run --log-level debug
+go run ./cmd/silo-agent start --log-level debug
 
 # 4. terminal C: pair, then hand the printed silo:// URL to the fake phone
 #    (it registers its push token at the relay from the QR and sends a grant; --no-grant to skip)

@@ -289,7 +289,7 @@ func TestRunRejectsBadFlagsBeforeStarting(t *testing.T) {
 	home := t.TempDir()
 	run(t, home, "init", "--identity-store", "file")
 	if runtime.GOOS != "darwin" {
-		if code, _, errs := run(t, home, "run", "--launchd-setenv"); code != 2 || !strings.Contains(errs, "macOS") {
+		if code, _, errs := run(t, home, "start", "--launchd-setenv"); code != 2 || !strings.Contains(errs, "macOS") {
 			t.Fatalf("%d %s", code, errs)
 		}
 	}
@@ -299,7 +299,7 @@ func TestRunRejectsBadFlagsBeforeStarting(t *testing.T) {
 	cfg.ListenAddr, cfg.Port = "127.0.0.1", 1
 	_ = config.Save(home, cfg)
 	if runtime.GOOS != "windows" {
-		code, _, errs := run(t, home, "run", "--log-file", filepath.Join(home, "logs", "agent.log"))
+		code, _, errs := run(t, home, "start", "--log-file", filepath.Join(home, "logs", "agent.log"))
 		if code != 1 || !strings.Contains(errs, "socket_path") {
 			t.Fatalf("%d %s", code, errs)
 		}
@@ -640,5 +640,28 @@ func TestNoArgumentsPrintsUsageAndSucceeds(t *testing.T) {
 	}
 	if code, _, _ := run(t, t.TempDir()); code != 0 {
 		t.Fatalf("--home only: %d", code)
+	}
+}
+
+func TestStartIsTheDaemonAndRunStillWorks(t *testing.T) {
+	if !strings.Contains(usage, "  start ") || strings.Contains(usage, "\n  run ") {
+		t.Errorf("usage should list start, not run:\n%s", usage)
+	}
+	home := t.TempDir()
+	// Auto-start entries written by 0.1 and 0.2 run `silo-agent run`.
+	for _, cmd := range []string{"start", "run"} {
+		if code, _, errs := run(t, home, cmd, "--bogus-flag"); code != 2 || !strings.Contains(errs, "silo-agent start") {
+			t.Fatalf("%s: %d %q", cmd, code, errs)
+		}
+	}
+}
+
+func TestRestart(t *testing.T) {
+	home := t.TempDir()
+	if code, _, errs := run(t, home, "restart", "now"); code != 2 || !strings.Contains(errs, "usage: silo-agent restart") {
+		t.Fatalf("extra argument: %d %q", code, errs)
+	}
+	if !strings.Contains(usage, "  restart ") {
+		t.Error("usage does not list restart")
 	}
 }

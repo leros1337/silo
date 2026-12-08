@@ -155,6 +155,6 @@ func warnAgentMissing(e *env, cfg config.Config) {
 		return
 	}
 	if _, err := os.Stat(cfg.SocketPath); err != nil {
-		e.printf("\nnote: %s does not exist yet; start the agent (`silo-agent service install` or `silo-agent run`)\n", cfg.SocketPath)
+		e.printf("\nnote: %s does not exist yet; start the agent (`silo-agent service install` or `silo-agent start`)\n", cfg.SocketPath)
 	}
 }

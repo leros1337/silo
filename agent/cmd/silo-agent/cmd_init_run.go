@@ -114,7 +114,7 @@ func cmdInit(e *env, args []string) error {
 	if !fresh && !sameRelay(prevRelay, cfg.RelayURL) {
 		warnPhonesLeftBehind(e, prevRelay, cfg.RelayURL)
 	}
-	e.printf("Next: `silo-agent service install` (or keep `silo-agent run` running), then `silo-agent pair`.\n")
+	e.printf("Next: `silo-agent service install` (or keep `silo-agent start` running), then `silo-agent pair`.\n")
 	return nil
 }
 
@@ -169,8 +169,10 @@ func describeRelay(info relayapi.Info) string {
 	return s
 }
 
-func cmdRun(e *env, args []string) error {
-	fs := newFlags(e, "run")
+// cmdStart runs the agent daemon in the foreground. `run` is its old name,
+// kept because auto-start entries written by 0.1 and 0.2 still call it.
+func cmdStart(e *env, args []string) error {
+	fs := newFlags(e, "start")
 	level := fs.String("log-level", "", "debug | info | warn | error (default: config log_level or info)")
 	format := fs.String("log-format", "text", "text | json")
 	logPath := fs.String("log-file", "", "write logs to this file (rotated at 5 MiB, one .1 backup) instead of stderr")

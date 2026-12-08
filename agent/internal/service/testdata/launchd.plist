@@ -9,7 +9,7 @@
 		<string>/Users/alice/bin/silo-agent</string>
 		<string>--home</string>
 		<string>/Users/alice/silo dev &amp; test</string>
-		<string>run</string>
+		<string>start</string>
 		<string>--log-file</string>
 		<string>/Users/alice/Library/Logs/silo/agent.log</string>
 		<string>--launchd-setenv</string>
