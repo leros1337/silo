@@ -629,3 +629,16 @@ func TestPathStatus(t *testing.T) {
 		t.Fatalf("%d %q %q", code, out, errs)
 	}
 }
+
+// winget's validator launches the portable executable with no arguments and
+// flags a non-zero exit (Validation-Executable-Error): print the usage to
+// stdout and succeed. An unknown command is still a usage error.
+func TestNoArgumentsPrintsUsageAndSucceeds(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := runMain(nil, &out, &errb); code != 0 || !strings.Contains(out.String(), "usage: silo-agent") || errb.Len() != 0 {
+		t.Fatalf("no arguments: %d stdout=%q stderr=%q", code, out.String(), errb.String())
+	}
+	if code, _, _ := run(t, t.TempDir()); code != 0 {
+		t.Fatalf("--home only: %d", code)
+	}
+}

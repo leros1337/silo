@@ -86,8 +86,10 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 	}
 	rest := global.Args()
 	if len(rest) == 0 {
-		fmt.Fprint(stderr, usage)
-		return 2
+		// Asking for nothing is asking for help (and package validators
+		// such as winget's launch the binary exactly like this).
+		fmt.Fprint(stdout, usage)
+		return 0
 	}
 	dir := *home
 	if dir == "" {
