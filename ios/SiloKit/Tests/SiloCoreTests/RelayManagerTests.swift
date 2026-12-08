@@ -265,10 +265,37 @@ struct RelayManagerTests {
         let m = f.manager
         let d1 = f.desktop("a", relay: f.a), d2 = f.desktop("b", relay: f.b)
         _ = await m.sync(desktops: [d1, d2], token: "tok")
-        f.relays.set(f.b) { $0.unregisterError = .unreachable }
-        await m.reset(desktops: [d1, d2])
+        f.relays.set(f.b) { $0.unregisterError = .http(404) } // already gone counts as deleted
+        let failed = await m.reset(desktops: [d1, d2])
+        #expect(failed.isEmpty)
         #expect(f.relays.calls(f.a).last == .unregister)
         #expect(f.relays.calls(f.b).last == .unregister)
+        #expect(m.registeredRelays.isEmpty && m.pendingRevocations.isEmpty)
+    }
+
+    /// 5.1.1(v): an offline reset must not forget a registration it couldn't delete.
+    @Test func resetKeepsUnreachableRelaysForRetry() async {
+        let f = RelayFixture()
+        let m = f.manager
+        let d1 = f.desktop("a", relay: f.a), d2 = f.desktop("b", relay: f.b)
+        _ = await m.sync(desktops: [d1, d2], token: "tok")
+        f.relays.set(f.b) { $0.unregisterError = .unreachable }
+        let failed = await m.reset(desktops: [d1, d2])
+        #expect(failed == [f.b])
+        #expect(m.registeredRelays == [f.b])
+        // Back online: the retry deletes it.
+        f.relays.set(f.b) { $0.unregisterError = nil }
+        #expect(await m.reset(desktops: []).isEmpty)
+        #expect(m.registeredRelays.isEmpty)
+    }
+
+    @Test func forcedResetForgetsEvenUnreachableRelays() async {
+        let f = RelayFixture()
+        let m = f.manager
+        let d = f.desktop("b", relay: f.b)
+        _ = await m.sync(desktops: [d], token: "tok")
+        f.relays.set(f.b) { $0.unregisterError = .unreachable }
+        #expect(await m.reset(desktops: [d], force: true) == [f.b])
         #expect(m.registeredRelays.isEmpty && m.pendingRevocations.isEmpty)
     }
 

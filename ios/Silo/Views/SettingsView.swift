@@ -58,7 +58,7 @@ struct SettingsView: View {
                     Button("Reset Silo", role: .destructive) { confirmReset = true }
                         .disabled(model.busy)
                 } footer: {
-                    Text("Unregisters this iPhone from every relay, forgets all paired desktops and creates a new device identity. SSH keys are kept.")
+                    Text("Deletes this iPhone's registration and push token from every relay, forgets all paired desktops and creates a new device identity. SSH keys are kept.")
                 }
 
                 Section("About") {
@@ -74,6 +74,13 @@ struct SettingsView: View {
             } message: {
                 Text("All desktops must be paired again. Relays stop sending notifications to this iPhone. SSH keys stay on the phone.")
             }
+            .alert("Couldn't reach relay", isPresented: resetFailedShown) {
+                Button("Try Again") { Task { await model.resetSilo() } }
+                Button("Reset Anyway", role: .destructive) { Task { await model.resetSilo(force: true) } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Silo couldn't delete this iPhone's registration from \(model.resetUnreachableRelays.compactMap { URL(string: $0)?.host() }.formatted(.list(type: .and))). Nothing was reset. If you reset anyway, that relay deletes the registration on its own after 180 days.")
+            }
             .confirmationDialog("Forget \(relayToForget?.host ?? "")?", isPresented: forgetDialogShown,
                                 titleVisibility: .visible, presenting: relayToForget) { relay in
                 Button("Forget and unpair", role: .destructive) { Task { await model.forgetRelay(relay) } }
@@ -81,6 +88,10 @@ struct SettingsView: View {
                 Text("Forgetting this relay unpairs: \(relay.usedBy.map(\.name).formatted(.list(type: .and)))")
             }
         }
+    }
+
+    private var resetFailedShown: Binding<Bool> {
+        Binding(get: { !model.resetUnreachableRelays.isEmpty }, set: { if !$0 { model.resetUnreachableRelays = [] } })
     }
 
     private var forgetDialogShown: Binding<Bool> {

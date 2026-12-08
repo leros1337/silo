@@ -447,16 +447,33 @@ public struct RelayManager: Sendable {
         .sorted { ($0.host, $0.url) < ($1.host, $1.url) }
     }
 
-    /// "Reset Silo": `DELETE /v1/phones` at every relay in use (best effort) and
-    /// forget all relay state and queued revocations.
-    public func reset(desktops: [DesktopRecord]) async {
+    /// "Reset Silo": `DELETE /v1/phones` at every relay in use, then forget relay
+    /// state and queued revocations. Returns the relays whose registration could
+    /// not be deleted (404 counts as deleted). Unless `force`, those keep their
+    /// records so a later reset (same identity) can still delete them; the
+    /// caller must not discard the identity while any remain.
+    @discardableResult
+    public func reset(desktops: [DesktopRecord], force: Bool = false) async -> [String] {
         var relays = Set(desktops.compactMap(\.relay).map(Self.key))
         relays.formUnion(registeredRelays)
+        var failed: [String] = []
         for relay in relays.sorted() {
             guard let url = URL(string: relay) else { continue }
-            try? await makeClient(url).unregister()
+            do {
+                try await makeClient(url).unregister()
+            } catch .http(404) {
+                // Not registered there (anymore): nothing to delete.
+            } catch {
+                failed.append(relay)
+            }
         }
-        try? recordStore.save([:])
-        try? revocationStore.save([])
+        if failed.isEmpty || force {
+            try? recordStore.save([:])
+            try? revocationStore.save([])
+        } else {
+            let keep = Set(failed)
+            try? recordStore.save((recordStore.load() ?? [:]).filter { keep.contains($0.key) })
+        }
+        return failed
     }
 }

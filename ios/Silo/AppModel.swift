@@ -30,6 +30,9 @@ final class AppModel {
     /// Longer notice shown as an alert (e.g. a pairing that has no push path).
     var notice: String?
     var busy = false
+    /// Relays "Reset Silo" couldn't reach: the reset stopped so their registration
+    /// can still be deleted later; Settings offers "Reset Anyway".
+    var resetUnreachableRelays: [String] = []
 
     // Settings (app-group defaults).
     var reuseMinutes: Int { didSet { defaults.set(reuseMinutes, forKey: "reuseMinutes"); authCache.reuseWindow = TimeInterval(reuseMinutes * 60) } }
@@ -540,11 +543,20 @@ final class AppModel {
 
     /// "Reset Silo": unregister at every relay, forget all desktops and pending
     /// requests, and create a new device identity. SSH keys are kept.
-    func resetSilo() async {
+    /// `force`: go ahead even if a relay can't be reached (its registration then
+    /// expires there on its own; this iPhone can no longer delete it).
+    func resetSilo(force: Bool = false) async {
         busy = true
         defer { busy = false }
         let all = container.desktops.load()
-        if let manager = relayManager { await manager.reset(desktops: all) }
+        if let manager = relayManager {
+            let failed = await manager.reset(desktops: all, force: force)
+            if !failed.isEmpty && !force {
+                resetUnreachableRelays = failed
+                return
+            }
+        }
+        resetUnreachableRelays = []
         // Tell each desktop once (§4.5), while the old identity can still sign; then forget.
         for d in all { container.unpair(desktopID: d.id) }
         await deliverPendingUnpairs()
