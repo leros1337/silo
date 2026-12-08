@@ -10,7 +10,7 @@ struct RootView: View {
         // Banners sit *above* the TabView: a safeAreaInset on the TabView is not
         // honoured by the tabs' navigation bars on iOS 26+, so it covered toolbar buttons.
         VStack(spacing: 0) {
-            if model.usesSoftwareKeys { SimulatorBanner() }
+            if model.showsSoftwareKeyNotices { SimulatorBanner() }
             if let error = model.setupError { BannerText(text: error, color: .red) }
             TabView {
                 Tab("Requests", systemImage: "signature") { RequestsView() }

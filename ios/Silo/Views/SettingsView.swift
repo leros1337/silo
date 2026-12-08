@@ -32,7 +32,7 @@ struct SettingsView: View {
                     }
                     LabeledContent("Device ID") { Text(model.deviceID).font(.caption.monospaced()).textSelection(.enabled) }
                     LabeledContent("Push", value: model.apnsToken.isEmpty ? String(localized: "Not registered") : String(localized: "Registered"))
-                    LabeledContent("Keys", value: model.usesSoftwareKeys ? String(localized: "Software (simulator)") : String(localized: "Secure Enclave"))
+                    LabeledContent("Keys", value: model.showsSoftwareKeyNotices ? String(localized: "Software (simulator)") : String(localized: "Secure Enclave"))
                 }
 
                 Section {

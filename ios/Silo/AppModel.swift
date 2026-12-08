@@ -41,6 +41,8 @@ final class AppModel {
     private(set) var apnsToken: String
 
     let usesSoftwareKeys: Bool
+    /// Simulator notices about software keys (hidden for App Store screenshots).
+    var showsSoftwareKeyNotices: Bool { usesSoftwareKeys && !AppConfig.screenshotMode }
 
     // MARK: services
     @ObservationIgnored let container = AppConfig.container

@@ -280,7 +280,7 @@ struct KeyDetailView: View {
                 LabeledContent("Storage") { StorageBadge(storage: key.storage) }
                 if !key.isSoftware {
                     Text(Strings.seNotExportable).font(.footnote).foregroundStyle(.secondary)
-                    if model.usesSoftwareKeys {
+                    if model.showsSoftwareKeyNotices {
                         Text("Simulator: Secure Enclave keys are emulated in software here.").font(.footnote).foregroundStyle(.secondary)
                     }
                 }

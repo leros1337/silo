@@ -16,6 +16,16 @@ enum AppConfig {
         #endif
     }
 
+    /// App Store screenshots from the simulator (`-SiloScreenshots` launch argument):
+    /// hides the simulator-only software-key notices. Compiled out of device builds.
+    static var screenshotMode: Bool {
+        #if targetEnvironment(simulator)
+        ProcessInfo.processInfo.arguments.contains("-SiloScreenshots")
+        #else
+        false
+        #endif
+    }
+
     /// Transport identity: shared keychain group, readable by the NSE.
     static var transportStorage: KeychainStorage { KeychainStorage(service: "silo.transport", accessGroup: keychainGroup) }
     /// SSH key handles: app's default (private) access group.
