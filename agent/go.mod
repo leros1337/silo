@@ -3,7 +3,7 @@ module github.com/leros1337/silo/agent
 go 1.27.4
 
 require (
-	github.com/Microsoft/go-winio v0.6.2
+	github.com/Microsoft/go-winio v0.6.4
 	github.com/coder/websocket v1.8.15
 	github.com/leros1337/silo/proto/go v0.0.0
 	github.com/mdp/qrterminal/v3 v3.2.1
