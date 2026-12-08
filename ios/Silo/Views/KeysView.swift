@@ -72,7 +72,7 @@ struct PolicyLabel: View {
 
     static func icon(_ p: KeyPolicy) -> String {
         switch p {
-        case .userPresence: "faceid"
+        case .userPresence: BiometryKind.current.symbol
         case .biometry: "lock.shield"
         case .presence: "hand.tap"
         }

@@ -1,4 +1,5 @@
 import Foundation
+import SiloKeys
 import SiloProtocol
 import SiloSSH
 
@@ -22,9 +23,9 @@ enum Strings {
     static func policyName(_ p: KeyPolicy) -> String {
         switch p {
         case .userPresence:
-            String(localized: "policy.user_presence.name", defaultValue: "Face ID or passcode", comment: "Key policy name (default)")
+            String(localized: "policy.user_presence.name", defaultValue: "\(BiometryKind.current.name) or passcode", comment: "Key policy name (default)")
         case .biometry:
-            String(localized: "policy.biometry.name", defaultValue: "Face ID only, strict", comment: "Key policy name")
+            String(localized: "policy.biometry.name", defaultValue: "\(BiometryKind.current.name) only, strict", comment: "Key policy name")
         case .presence:
             String(localized: "policy.presence.name", defaultValue: "Tap to approve", comment: "Key policy name")
         }
@@ -32,8 +33,8 @@ enum Strings {
 
     static var strictWarning: String {
         String(localized: "policy.biometry.warning",
-               defaultValue: "Strict keys are bound to the faces and fingerprints enrolled right now. Adding a fingerprint or an alternate appearance, or resetting Face ID, permanently destroys this key. You'll need to create a new key and replace it on your servers. Keep a backup key.",
-               comment: "Warning shown when the strict Face ID policy is selected")
+               defaultValue: "Strict keys are bound to the faces and fingerprints enrolled right now. Adding a fingerprint or an alternate appearance, or resetting \(BiometryKind.current.name), permanently destroys this key. You'll need to create a new key and replace it on your servers. Keep a backup key.",
+               comment: "Warning shown when the strict biometry policy is selected")
     }
 
     static var userPresenceFooter: String {
@@ -44,7 +45,7 @@ enum Strings {
 
     static var presenceFooter: String {
         String(localized: "policy.presence.footer",
-               defaultValue: "The phone must be unlocked and you tap Approve on the notification. No app launch or Face ID per use.",
+               defaultValue: "The phone must be unlocked and you tap Approve on the notification. No app launch or \(BiometryKind.current.name) per use.",
                comment: "Footer under the policy picker for Tap to approve")
     }
 

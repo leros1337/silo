@@ -1,4 +1,5 @@
 import Foundation
+import SiloKeys
 import SiloProtocol
 import UserNotifications
 
@@ -37,7 +38,7 @@ public enum SiloNotification {
         let deny = UNNotificationAction(identifier: denyAction, title: String(localized: "Deny"), options: [.destructive])
         let approveBackground = UNNotificationAction(identifier: approveAction, title: String(localized: "Approve"),
                                                      options: [.authenticationRequired])
-        let approveForeground = UNNotificationAction(identifier: approveAction, title: String(localized: "Approve with Face ID"),
+        let approveForeground = UNNotificationAction(identifier: approveAction, title: String(localized: "Approve with \(BiometryKind.current.name)"),
                                                      options: [.authenticationRequired, .foreground])
         return [
             UNNotificationCategory(identifier: categoryPresence, actions: [approveBackground, deny], intentIdentifiers: []),

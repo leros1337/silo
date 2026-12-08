@@ -205,7 +205,7 @@ struct PairConfirmView: View {
                     Label(w, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
                 }
                 if authMode == nil {
-                    Text("Face ID is locked. Unlock it with your passcode in Settings, then try again.").font(.footnote).foregroundStyle(.red)
+                    Text("\(BiometryKind.current.name) is locked. Unlock it with your passcode in Settings, then try again.").font(.footnote).foregroundStyle(.red)
                 }
             } footer: {
                 Text("Only public keys are sent. You will confirm a 6-digit code on the computer.")
@@ -214,7 +214,7 @@ struct PairConfirmView: View {
                 Button {
                     Task { await pair() }
                 } label: {
-                    Label(authMode == .biometrics ? "Pair with Face ID" : "Pair", systemImage: "faceid").frame(maxWidth: .infinity)
+                    Label(authMode == .biometrics ? "Pair with \(BiometryKind.current.name)" : "Pair", systemImage: BiometryKind.current.symbol).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.busy || authMode == nil)

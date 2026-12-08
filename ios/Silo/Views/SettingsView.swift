@@ -1,4 +1,5 @@
 import SiloCore
+import SiloKeys
 import SwiftUI
 
 struct SettingsView: View {
@@ -11,7 +12,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Reuse Face ID", selection: $model.reuseMinutes) {
+                    Picker("Reuse \(BiometryKind.current.name)", selection: $model.reuseMinutes) {
                         Text("Off").tag(0)
                         Text("1 minute").tag(1)
                         Text("5 minutes").tag(5)
@@ -20,7 +21,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Approval")
                 } footer: {
-                    Text("For Face ID keys: after one successful Face ID, approve further requests without scanning again for this long, while the app stays running.")
+                    Text("For \(BiometryKind.current.name) keys: after one successful \(BiometryKind.current.name), approve further requests without scanning again for this long, while the app stays running.")
                 }
 
                 Section("This iPhone") {

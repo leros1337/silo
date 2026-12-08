@@ -54,7 +54,7 @@ struct PolicyFlowTests {
         // Summary (approval sheet / NSE) knows, via the key index.
         let summary = RequestDescriber.describe(pending(f, key: key), keys: try store.list().map(KeyIndexEntry.init))
         #expect(summary.keyInvalidated && summary.keyName == "Strict")
-        #expect(RequestSummary.invalidatedKeyMessage == "This key was invalidated by a Face ID change. Create a new key and replace it on your servers.")
+        #expect(RequestSummary.invalidatedKeyMessage == "This key was invalidated by a \(BiometryKind.current.name) change. Create a new key and replace it on your servers.")
         #expect(SiloNotification.category(for: summary) == SiloNotification.categoryUnknown, "only Deny on the notification")
     }
 
@@ -109,10 +109,10 @@ struct PolicyFlowTests {
         }
         let warning = try #require(en("policy.biometry.warning"))
         #expect(warning.contains("permanently destroys this key") && warning.contains("Keep a backup key"))
-        #expect(en("policy.user_presence.name") == "Face ID or passcode")
-        #expect(en("policy.biometry.name") == "Face ID only, strict")
+        #expect(en("policy.user_presence.name") == "%@ or passcode", "biometry name filled in at runtime")
+        #expect(en("policy.biometry.name") == "%@ only, strict")
         #expect(en("policy.presence.name") == "Tap to approve")
         #expect(en("keys.backup.tip")?.contains("can't be exported or recovered") == true)
-        #expect(en("key.invalidated.message") == RequestSummary.invalidatedKeyMessage)
+        #expect(en("key.invalidated.message").map { String(format: $0, BiometryKind.current.name) } == RequestSummary.invalidatedKeyMessage)
     }
 }

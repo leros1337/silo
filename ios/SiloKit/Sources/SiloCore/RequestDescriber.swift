@@ -1,4 +1,5 @@
 import Foundation
+import SiloKeys
 import SiloProtocol
 import SiloSSH
 
@@ -42,7 +43,7 @@ extension RequestSummary {
 
     public static var invalidatedKeyMessage: String {
         String(localized: "key.invalidated.message",
-               defaultValue: "This key was invalidated by a Face ID change. Create a new key and replace it on your servers.")
+               defaultValue: "This key was invalidated by a \(BiometryKind.current.name) change. Create a new key and replace it on your servers.")
     }
 
     /// Software keys can't be *decrypted* anymore (their strict wrapping key is gone).
@@ -51,7 +52,7 @@ extension RequestSummary {
         case .secureEnclave: invalidatedKeyMessage
         case .software:
             String(localized: "key.invalidated.software.message",
-                   defaultValue: "This key was invalidated by a Face ID change and can't be decrypted anymore. Import a backup or create a new key and replace it on your servers.")
+                   defaultValue: "This key was invalidated by a \(BiometryKind.current.name) change and can't be decrypted anymore. Import a backup or create a new key and replace it on your servers.")
         }
     }
 }

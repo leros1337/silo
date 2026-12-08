@@ -1,4 +1,5 @@
 import SiloCore
+import SiloKeys
 import SiloProtocol
 import SwiftUI
 
@@ -139,7 +140,7 @@ struct ApprovalSheet: View {
                                     Label("Tell desktop", systemImage: "exclamationmark.bubble")
                                 } else {
                                     switch s.keyPolicy {
-                                    case .userPresence, .biometry: Label("Approve", systemImage: "faceid")
+                                    case .userPresence, .biometry: Label("Approve", systemImage: BiometryKind.current.symbol)
                                     default: Label("Approve", systemImage: "checkmark")
                                     }
                                 }

@@ -56,7 +56,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This key was invalidated by a Face ID change. Create a new key and replace it on your servers."
+            "value" : "This key was invalidated by a %@ change. Create a new key and replace it on your servers."
           }
         }
       }
@@ -68,7 +68,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This key was invalidated by a Face ID change and can't be decrypted anymore. Import a backup or create a new key and replace it on your servers."
+            "value" : "This key was invalidated by a %@ change and can't be decrypted anymore. Import a backup or create a new key and replace it on your servers."
           }
         }
       }
@@ -128,7 +128,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Face ID only, strict"
+            "value" : "%@ only, strict"
           }
         }
       }
@@ -140,7 +140,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Strict keys are bound to the faces and fingerprints enrolled right now. Adding a fingerprint or an alternate appearance, or resetting Face ID, permanently destroys this key. You'll need to create a new key and replace it on your servers. Keep a backup key."
+            "value" : "Strict keys are bound to the faces and fingerprints enrolled right now. Adding a fingerprint or an alternate appearance, or resetting %@, permanently destroys this key. You'll need to create a new key and replace it on your servers. Keep a backup key."
           }
         }
       }
@@ -152,7 +152,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The phone must be unlocked and you tap Approve on the notification. No app launch or Face ID per use."
+            "value" : "The phone must be unlocked and you tap Approve on the notification. No app launch or %@ per use."
           }
         }
       }
@@ -188,7 +188,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Face ID or passcode"
+            "value" : "%@ or passcode"
           }
         }
       }
