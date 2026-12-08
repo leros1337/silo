@@ -21,6 +21,7 @@ identity.json
 # Go
 agent/bin/
 agent/dist/
+agent/cmd/silo-agent/rsrc_windows_*.syso
 *.test
 *.out
 coverage.*

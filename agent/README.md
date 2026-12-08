@@ -264,7 +264,9 @@ versioned Cellar directory that `brew upgrade` deletes.
   `silo-agent.exe`, and starts the agent now. Logs go to
   `%LOCALAPPDATA%\silo\agent.log`. `--set-env` sets the user `SSH_AUTH_SOCK` to
   the pipe. Build both binaries with `make windows`; without
-  `silo-agentw.exe` the console binary is used and a window stays open.
+  `silo-agentw.exe` the console binary is used and a window stays open. Both
+  carry the Silo icon and version details (Task Manager, Startup apps,
+  Properties), from `cmd/silo-agent/winres/`, compiled by `make` with go-winres.
 - **Linux:** systemd user unit `~/.config/systemd/user/silo-agent.service`
   (`Restart=on-failure`); logs via `journalctl --user -u silo-agent`.
 
