@@ -32,3 +32,9 @@ enum AppConfig {
         #endif
     }
 }
+
+/// Public pages linked from Settings › About (also the App Store Connect URLs).
+enum AppLinks {
+    static let privacyPolicy = URL(string: "https://silo.neechan.pro/en/privacy/")!
+    static let support = URL(string: "https://github.com/leros1337/silo/issues")!
+}

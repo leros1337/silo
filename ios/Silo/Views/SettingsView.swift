@@ -63,6 +63,8 @@ struct SettingsView: View {
 
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-")
+                    Link("Privacy Policy", destination: AppLinks.privacyPolicy)
+                    Link("Support", destination: AppLinks.support)
                     NavigationLink("Licenses") { LicensesView() }
                 }
             }
