@@ -605,3 +605,27 @@ func TestVersionFlags(t *testing.T) {
 		t.Fatalf("without --home: %d %q %q", code, out.String(), errb.String())
 	}
 }
+
+func TestPathUsage(t *testing.T) {
+	home := t.TempDir()
+	for _, args := range [][]string{{"path"}, {"path", "add"}} {
+		if code, _, errs := run(t, home, args...); code != 2 || !strings.Contains(errs, "usage: silo-agent path") {
+			t.Fatalf("%v: %d %q", args, code, errs)
+		}
+	}
+	if !strings.Contains(usage, "path install") {
+		t.Error("the command list does not mention path")
+	}
+}
+
+// status never writes, so it can run against the test binary.
+func TestPathStatus(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("reads the real user Path")
+	}
+	bin := t.TempDir()
+	code, out, errs := run(t, t.TempDir(), "path", "status", "--dir", bin)
+	if code != 0 || !strings.Contains(out, "PATH link: not installed ("+filepath.Join(bin, "silo-agent")+")") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+}

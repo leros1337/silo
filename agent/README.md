@@ -9,14 +9,33 @@ and sent to the phone for approval. The wire protocol is `../proto/PROTOCOL.md`.
 | | install | update | uninstall |
 |---|---|---|---|
 | macOS, Linux (Homebrew) | `brew install leros1337/tap/silo-agent` | `brew upgrade silo-agent`, then `silo-agent service restart` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `brew uninstall silo-agent` |
-| Windows | zip from [Releases](https://github.com/leros1337/silo/releases/latest) (soon: `winget install leros1337.SiloAgent`, under review) | `silo-agent service uninstall`, `winget upgrade leros1337.SiloAgent`, `silo-agent service install` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `winget uninstall leros1337.SiloAgent` |
-| Linux (tarball) | extract `silo-agent` from the release into `~/.local/bin` | `silo-agent update` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, delete the binary |
+| Windows | zip from [Releases](https://github.com/leros1337/silo/releases/latest), extracted to a folder that stays put, then `.\silo-agent.exe path install` (soon: `winget install leros1337.SiloAgent`, under review) | `silo-agent service uninstall`, `winget upgrade leros1337.SiloAgent`, `silo-agent service install` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `winget uninstall leros1337.SiloAgent` (zip: `silo-agent path uninstall`, delete the folder) |
+| Linux (tarball) | extract `silo-agent` from the release into `~/.local/bin`, or anywhere and `./silo-agent path install` | `silo-agent update` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, `silo-agent path uninstall`, delete the binary |
 
 Run `service uninstall` before removing the package: neither Homebrew
 formulae nor winget portable packages can run cleanup, so the LaunchAgent,
 systemd unit or Run value would stay behind pointing at a missing file.
 Uninstalling keeps the config directory (identity, paired phones); delete it
 to forget the pairing.
+
+### `silo-agent path`
+
+`silo-agent path install|uninstall|status [--dir DIR]` puts the binary on
+PATH without admin rights, so `silo-agent` works in any new terminal:
+
+- **Windows:** adds the binary's folder (or `--dir`) to the user `Path`
+  (HKCU\Environment, kept as `REG_EXPAND_SZ`) and tells Explorer, so new
+  terminals see it. An entry spelled differently (case, quotes, trailing `\`,
+  `%LOCALAPPDATA%\…`) counts as the same folder; `uninstall` removes every
+  copy and nothing else.
+- **Linux (and macOS):** links `~/.local/bin/silo-agent` (or `--dir`) to the
+  binary, and says so when that directory is not on PATH. It replaces only an
+  older link to a silo-agent binary, never a file or another program's link,
+  and `uninstall` removes only such a link. `silo-agent update` replaces the
+  binary in place, so the link keeps working.
+
+Binaries installed by Homebrew, Nix or winget are already on PATH; `path
+install` says so and changes nothing.
 
 ### `silo-agent update` (Linux)
 

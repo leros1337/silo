@@ -9,23 +9,18 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/leros1337/silo/agent/internal/listener"
+	"github.com/leros1337/silo/agent/internal/userpath"
 )
 
 const (
 	runKeyPath      = `Software\Microsoft\Windows\CurrentVersion\Run`
 	envKeyPath      = `Environment`
 	approvedKeyPath = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
-)
-
-var (
-	user32                  = windows.NewLazySystemDLL("user32.dll")
-	procSendMessageTimeoutW = user32.NewProc("SendMessageTimeoutW")
 )
 
 // NewWinHooks returns the real Windows hooks for the agent pipe.
@@ -85,19 +80,8 @@ func (h *winHooks) GetUserEnv(name string) (string, bool, error) { return getStr
 func (h *winHooks) SetUserEnv(name, value string) error          { return setString(envKeyPath, name, value) }
 func (h *winHooks) DeleteUserEnv(name string) error              { return deleteValue(envKeyPath, name) }
 
-// BroadcastEnvChange tells Explorer (and other top-level windows) to reload
-// the user environment.
-func (h *winHooks) BroadcastEnvChange() {
-	const (
-		hwndBroadcast   = 0xffff
-		wmSettingChange = 0x001A
-		smtoAbortIfHung = 0x0002
-	)
-	env, _ := windows.UTF16PtrFromString("Environment")
-	var result uintptr
-	_, _, _ = procSendMessageTimeoutW.Call(hwndBroadcast, wmSettingChange, 0,
-		uintptr(unsafe.Pointer(env)), smtoAbortIfHung, 5000, uintptr(unsafe.Pointer(&result)))
-}
+// BroadcastEnvChange tells Explorer to reload the user environment.
+func (h *winHooks) BroadcastEnvChange() { userpath.BroadcastEnvChange() }
 
 // StartupApproved reads the 12-byte REG_BINARY Explorer keeps per Run value:
 // the first byte is even (0x02, 0x06) when enabled and odd (0x03, 0x07) when

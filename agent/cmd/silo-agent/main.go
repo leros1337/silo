@@ -38,6 +38,8 @@ commands:
   service   start at login: service install [--set-env] | uninstall | status | restart
   update    install the latest signed release (Linux; --check reports on any OS)
   ssh-config  point ~/.ssh/config at the agent: ssh-config install [--host P]... | uninstall | status
+  path      put silo-agent on PATH: path install | uninstall | status [--dir DIR]
+            (Windows: user PATH; elsewhere: a link in ~/.local/bin)
   version   print the version (also --version or -v)
 
 --home overrides the config directory (also $SILO_HOME).
@@ -100,7 +102,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 	cmds := map[string]func(*env, []string) error{
 		"init": cmdInit, "run": cmdRun, "pair": cmdPair, "status": cmdStatus,
 		"keys": cmdKeys, "unpair": cmdUnpair, "version": cmdVersion, "service": cmdService,
-		"update": cmdUpdate, "ssh-config": cmdSSHConfig,
+		"update": cmdUpdate, "ssh-config": cmdSSHConfig, "path": cmdPath,
 		"relay": cmdRelay,
 	}
 	cmd, ok := cmds[rest[0]]
