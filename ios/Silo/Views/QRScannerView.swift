@@ -75,6 +75,10 @@ final class QRCaptureViewController: UIViewController, AVCaptureMetadataOutputOb
     var onCode: ((String) -> Void)?
     private let session = SessionBox()
     private var delivered = false
+    /// Keeps the preview level when the scene rotates or moves between screens
+    /// (iPhone Duo's inner screen runs landscape although the app declares portrait).
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
 
     /// AVCaptureSession is driven from a background queue per Apple's guidance.
     private final class SessionBox: @unchecked Sendable {
@@ -98,6 +102,20 @@ final class QRCaptureViewController: UIViewController, AVCaptureMetadataOutputOb
         preview.videoGravity = .resizeAspectFill
         preview.frame = view.bounds
         view.layer.addSublayer(preview)
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
+        rotationCoordinator = coordinator
+        applyPreviewRotation()
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.applyPreviewRotation() }
+        }
+    }
+
+    private func applyPreviewRotation() {
+        guard let coordinator = rotationCoordinator,
+              let connection = (view.layer.sublayers?.first { $0 is AVCaptureVideoPreviewLayer } as? AVCaptureVideoPreviewLayer)?.connection
+        else { return }
+        let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+        if connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
     }
 
     override func viewDidLayoutSubviews() {
