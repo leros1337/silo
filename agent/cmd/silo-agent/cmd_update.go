@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leros1337/silo/agent/internal/procattr"
 	"github.com/leros1337/silo/agent/internal/service"
 	"github.com/leros1337/silo/agent/internal/update"
 )
@@ -142,7 +143,7 @@ func cmdUpdate(e *env, args []string) error {
 func runVersionCheck(path string, want update.Version) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "version").Output()
+	out, err := procattr.HideConsole(exec.CommandContext(ctx, path, "version")).Output()
 	if err != nil {
 		return fmt.Errorf("running it: %w", err)
 	}

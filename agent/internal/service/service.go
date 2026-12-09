@@ -14,6 +14,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/leros1337/silo/agent/internal/procattr"
 )
 
 const (
@@ -65,7 +67,7 @@ type Runner interface {
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	return procattr.HideConsole(exec.CommandContext(ctx, name, args...)).CombinedOutput()
 }
 
 // CheckExecutable refuses binaries built by `go run` (they live in a

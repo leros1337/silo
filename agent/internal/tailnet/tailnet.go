@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/leros1337/silo/agent/internal/procattr"
 )
 
 var ErrNoTailnet = errors.New("tailnet: no Tailscale address found (is Tailscale running? or set listen_addr)")
@@ -47,7 +49,7 @@ func ExecRunner(ctx context.Context, name string, args ...string) ([]byte, error
 	var lastErr error
 	for _, c := range candidates {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		out, err := exec.CommandContext(ctx, c, args...).Output()
+		out, err := procattr.HideConsole(exec.CommandContext(ctx, c, args...)).Output()
 		cancel()
 		if err == nil {
 			return out, nil
