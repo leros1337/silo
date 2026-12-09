@@ -4,11 +4,11 @@
 
 <h1 align="center">Silo</h1>
 
-<p align="center">Your iPhone as a hardware SSH key.<br><sub>Desktop agent: <a href="https://github.com/leros1337/silo/releases/latest"><b>released</b></a> · iPhone app: <a href="https://testflight.apple.com/join/VhnyCNsA"><b>public beta on TestFlight</b></a></sub></p>
+<p align="center">Your iPhone as a hardware SSH key.<br><sub>Desktop agent: <a href="https://github.com/leros1337/silo/releases/latest"><b>released</b></a> · iPhone app: <a href="https://apps.apple.com/app/id6843514401"><b>on the App Store</b></a></sub></p>
 
 <p align="center">
   <a href="https://github.com/leros1337/silo/releases/latest"><img alt="agent release" src="https://img.shields.io/github/v/release/leros1337/silo?style=flat-square&label=agent&filter=agent%2Fv*"></a>
-  <a href="https://testflight.apple.com/join/VhnyCNsA"><img alt="iPhone app on TestFlight" src="https://img.shields.io/badge/iPhone%20app-TestFlight%20beta-3F5FD8?style=flat-square&logo=apple&logoColor=white"></a>
+  <a href="https://apps.apple.com/app/id6843514401"><img alt="iPhone app on the App Store" src="https://img.shields.io/badge/iPhone%20app-App%20Store-3F5FD8?style=flat-square&logo=apple&logoColor=white"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/license-MIT-3F5FD8?style=flat-square"></a>
   <a href="https://silo.neechan.pro"><img alt="website" src="https://img.shields.io/badge/web-silo.neechan.pro-3F5FD8?style=flat-square"></a>
 </p>
@@ -23,9 +23,8 @@ its SSH and Secure Enclave code are forked into `ios/SiloKit`.
 
 ## Get the iPhone app
 
-The iPhone app is in public beta on TestFlight (iOS 18 or later). Install Apple's
-free [TestFlight](https://apps.apple.com/app/testflight/id899247664) app, then open
-the invitation: **[testflight.apple.com/join/VhnyCNsA](https://testflight.apple.com/join/VhnyCNsA)**.
+Silo is free on the App Store, for iPhone with iOS 18 or later:
+**[Silo: SSH Key Agent](https://apps.apple.com/app/id6843514401)**.
 
 ## Install the agent
 
@@ -42,7 +41,7 @@ silo-agent pair               # scan the QR code with the Silo iPhone app
 silo-agent ssh-config install # optional: IdentityAgent in ~/.ssh/config
 ```
 
-Pairing needs the iPhone app from the [TestFlight beta](https://testflight.apple.com/join/VhnyCNsA). The
+Pairing needs the iPhone app from the [App Store](https://apps.apple.com/app/id6843514401). The
 full guide (updates, removal, Windows details) is at
 [silo.neechan.pro/en/install](https://silo.neechan.pro/en/install/), and every
 command is described in [`agent/README.md`](agent/README.md).

@@ -10,7 +10,7 @@ Please **do not open a public issue**. Report it privately through GitHub:
 (<https://github.com/leros1337/silo/security/advisories/new>).
 
 Include what you found, how to reproduce it, and which component and version
-it affects (`silo-agent version`, the iOS build number from TestFlight, or the
+it affects (`silo-agent version`, the app version from Settings › About, or the
 relay's `GET /v1/info`). You should get a first answer within a week. Fixes
 are released before details are published, and reporters are credited unless
 they prefer not to be.
