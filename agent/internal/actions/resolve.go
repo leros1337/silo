@@ -61,6 +61,24 @@ func (r Resolver) lookPath(s string) (string, error) {
 	if r.LookPath != nil {
 		return r.LookPath(s)
 	}
+	if s == "ssh" {
+		return FindSSH()
+	}
+	return absLookPath(s)
+}
+
+// FindSSH returns the OpenSSH client actions run. On Windows that is Windows
+// OpenSSH when installed, even if another ssh (Git for Windows' MSYS build,
+// which can't reach the agent's named pipe) comes first on PATH; elsewhere,
+// and as a fallback, the ssh on PATH.
+func FindSSH() (string, error) {
+	if p := systemSSH(); p != "" {
+		return p, nil
+	}
+	return absLookPath("ssh")
+}
+
+func absLookPath(s string) (string, error) {
 	p, err := exec.LookPath(s)
 	if err != nil {
 		return "", err
