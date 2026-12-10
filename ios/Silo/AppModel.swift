@@ -216,6 +216,11 @@ final class AppModel {
         for d in container.desktops.load() where d.isConfirmed && d.isRelayChangePending && !granted.contains(d.id) {
             if await sendUpdate(to: d) { clearRelayChangePending(d.id) }
         }
+        // §4.1.1: desktops paired before this app knew about actions learn its
+        // features once; retried on later activations until delivered.
+        for d in container.desktops.load() where d.needsFeatureAnnouncement {
+            _ = await sendUpdate(to: d)
+        }
         // §4.6 step 3 / §6.5: unregister from relays no desktop uses any more.
         if !(await manager.cleanupUnused(desktops: container.desktops.load())).isEmpty { refresh() }
     }
@@ -581,6 +586,7 @@ final class AppModel {
             let env = try Pairing.updateEnvelope(desktop: d, identity: identity, phone: phoneInfo.record(for: identity),
                                                  keys: keys.map(\.record), now: now)
             _ = try await delivery.deliver(env, to: Pairing.target(desktop: d))
+            container.markFeaturesAnnounced(desktopID: d.id)
             return true
         } catch {
             return false

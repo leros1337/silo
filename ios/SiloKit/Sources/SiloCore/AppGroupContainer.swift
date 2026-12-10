@@ -150,6 +150,13 @@ extension AppGroupContainer {
         try desktops.save(all)
     }
 
+    /// A `phone_update` with the current features reached the desktop.
+    public func markFeaturesAnnounced(desktopID: String) {
+        guard var d = desktops.load().first(where: { $0.id == desktopID }), d.announcedFeatures != PhoneFeature.supported else { return }
+        d.announcedFeatures = PhoneFeature.supported
+        try? replaceDesktop(d)
+    }
+
     public func markConfirmed(desktopID: String) {
         let all = desktops.load().map { d -> DesktopRecord in
             var d = d

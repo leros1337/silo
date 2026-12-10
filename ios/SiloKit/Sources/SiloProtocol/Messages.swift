@@ -21,9 +21,54 @@ public struct SignRequest: Codable, Hashable, Sendable {
         public var desktop: String?
         public var process: Process?
         public var sessionBind: SessionBind?
-        enum CodingKeys: String, CodingKey { case desktop, process, sessionBind = "session_bind" }
-        public init(desktop: String? = nil, process: Process? = nil, sessionBind: SessionBind? = nil) {
-            self.desktop = desktop; self.process = process; self.sessionBind = sessionBind
+        /// §4.1.1: the command this login runs. Shown only when it agrees with `data`.
+        public var action: Action?
+        /// An `action` was present but could not be read: the request is still
+        /// shown (as a plain login, with a warning), never dropped.
+        public var actionUnreadable: Bool = false
+        enum CodingKeys: String, CodingKey { case desktop, process, sessionBind = "session_bind", action }
+        public init(desktop: String? = nil, process: Process? = nil, sessionBind: SessionBind? = nil, action: Action? = nil) {
+            self.desktop = desktop; self.process = process; self.sessionBind = sessionBind; self.action = action
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            desktop = try c.decodeIfPresent(String.self, forKey: .desktop)
+            process = try c.decodeIfPresent(Process.self, forKey: .process)
+            sessionBind = try c.decodeIfPresent(SessionBind.self, forKey: .sessionBind)
+            if c.contains(.action) {
+                action = try? c.decodeIfPresent(Action.self, forKey: .action)
+                actionUnreadable = action == nil && (try? c.decodeNil(forKey: .action)) != true
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(desktop, forKey: .desktop)
+            try c.encodeIfPresent(process, forKey: .process)
+            try c.encodeIfPresent(sessionBind, forKey: .sessionBind)
+            try c.encodeIfPresent(action, forKey: .action)
+        }
+    }
+
+    /// §4.1.1 `ctx.action`: a named command, defined on the desktop, that this login runs.
+    public struct Action: Codable, Hashable, Sendable {
+        public var name: String
+        /// `ssh` (run `argv` on the server) or `git` (run git locally in `dir`).
+        public var via: String
+        public var host: String
+        public var user: String
+        /// SHA-256 fingerprint of the server host key the desktop pinned.
+        public var hostKey: String
+        public var argv: [String]
+        public var dir: String?
+        /// The local process that asked the agent to run the action.
+        public var caller: Process?
+        enum CodingKeys: String, CodingKey { case name, via, host, user, hostKey = "host_key", argv, dir, caller }
+        public init(name: String, via: String, host: String, user: String, hostKey: String, argv: [String],
+                    dir: String? = nil, caller: Process? = nil) {
+            self.name = name; self.via = via; self.host = host; self.user = user; self.hostKey = hostKey
+            self.argv = argv; self.dir = dir; self.caller = caller
         }
     }
 
@@ -110,6 +155,13 @@ public struct KeyRecord: Codable, Hashable, Sendable {
     }
 }
 
+/// Optional protocol features this app announces in `pair_confirm` / `phone_update`.
+public enum PhoneFeature {
+    /// §4.1.1: shows `ctx.action`.
+    public static let action = "action"
+    public static let supported = [action]
+}
+
 /// §4.3 phone → desktop.
 public struct PairConfirm: Codable, Hashable, Sendable {
     public var secret: B64
@@ -117,8 +169,10 @@ public struct PairConfirm: Codable, Hashable, Sendable {
     public var keys: [KeyRecord]
     /// §6.5 push grant; omitted when the phone could not register with the relay.
     public var grant: Grant?
-    public init(secret: B64, phone: PhoneRecord, keys: [KeyRecord], grant: Grant? = nil) {
-        self.secret = secret; self.phone = phone; self.keys = keys; self.grant = grant
+    public var features: [String]?
+    public init(secret: B64, phone: PhoneRecord, keys: [KeyRecord], grant: Grant? = nil,
+                features: [String]? = PhoneFeature.supported) {
+        self.secret = secret; self.phone = phone; self.keys = keys; self.grant = grant; self.features = features
     }
 }
 
@@ -151,8 +205,9 @@ public struct PhoneUpdate: Codable, Hashable, Sendable {
     public var keys: [KeyRecord]
     /// Replaces the desktop's stored grant (§4.4), so it is sent on every update.
     public var grant: Grant?
-    public init(phone: PhoneRecord, keys: [KeyRecord], grant: Grant? = nil) {
-        self.phone = phone; self.keys = keys; self.grant = grant
+    public var features: [String]?
+    public init(phone: PhoneRecord, keys: [KeyRecord], grant: Grant? = nil, features: [String]? = PhoneFeature.supported) {
+        self.phone = phone; self.keys = keys; self.grant = grant; self.features = features
     }
 }
 
