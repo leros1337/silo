@@ -240,9 +240,15 @@ the action's key in `authorized_keys`, e.g.
 
 **Compatibility.** Apps that predate this section ignore the unknown `action`
 field and show a plain login. Phones that support it list `"action"` in an
-optional `features` array in `pair_confirm` and `phone_update` (§4.3, §4.4);
-desktops keep only features they know. `silo-agent action add` and `run` warn
-when the phone holding the action's key does not list it.
+optional `features` array in `pair_confirm` and `phone_update` (§4.3, §4.4).
+Each name is 1–32 characters of `a-z 0-9 . _ -`. Desktops store up to 16 such
+names as announced, known or not, so an upgraded desktop knows features it
+could not use before; other names are ignored. A desktop that predates
+`features` drops them all, so the phone repeats them: it sends a
+`phone_update` to every confirmed desktop whose last announcement (or the
+`pair_confirm`) is 3 days old or more, and again whenever its features
+change. `silo-agent action add` and `run` warn when the phone holding the
+action's key does not list it.
 
 > Planned: actions that need no SSH login (local scripts) would need their own
 > approval message (`action_approve`). An approval like that is enforced by
@@ -343,6 +349,7 @@ peer's key, so verification fails as for any unknown sender).
 The desktop moves to another relay, or stops using one (`relay` absent),
 without re-pairing (`silo-agent relay set <url|off>`). `reply` says how the
 phone answers, as in `sign_request`; `reply.relay` refers to the **new** relay.
+With backup relays (v1.2) it also carries the whole list in `relays` (§6.8).
 
 Desktop:
 
@@ -603,7 +610,8 @@ secrecy. A relay that predates v1.1 answers `404`; clients must treat that as
 "unknown", not as "disconnected".
 
 The phone replies by trying `reply.endpoints` in order (2 s timeout each),
-then the relay if `reply.relay` is true. A connection error, timeout or `5xx`
+then the relay if `reply.relay` is true (each of the desktop's relays in order
+when it has backups, §6.8). A connection error, timeout or `5xx`
 moves on to the next transport. A `4xx` is a final rejection: stop, no fallback.
 Desktops must therefore use `5xx`/`503` for transient failures only.
 
@@ -625,7 +633,8 @@ envelope would exceed **3800 bytes** (or the Worker answers `413`), the desktop:
    ```
 
 The phone (extension or app) fetches the envelope from `endpoints` in order,
-then the relay stash, with the same fallback rules as replies, and then
+then the relay stash (the stash at each relay in order, with backups, §6.8),
+with the same fallback rules as replies, and then
 processes it exactly like an envelope that arrived in the push. `fetch` is
 unauthenticated metadata: the phone only uses it to locate the envelope, and
 must check that the fetched envelope's `from`/`to`/`id`/`kind` match it.
@@ -684,7 +693,7 @@ endpoints must be generous enough for one relay forwarding many devices.
   so the phone does not override it. To change it, the desktop runs
   `silo-agent relay set <url|off>`, which tells every phone with a grant through
   the old relay (`relay_update`, §4.6). Phones without a grant, or that the old
-  relay can no longer reach, must be paired again.
+  relay can no longer reach, must be paired again. Backup relays: §6.8.
 
 ### 6.5 Phone registration and push grants
 
@@ -769,6 +778,98 @@ environment, topic, revocations and timestamps. Registrations are deleted on
 Transiently: stashed envelopes (≤ 120 s, E2E-encrypted) and open WebSockets.
 Never: plaintext, SSH keys or anything that identifies the servers you sign in
 to. Request logs, if kept, must not contain bodies or signatures.
+
+### 6.8 Backup relays (v1.2)
+
+A desktop may use up to **three** relays: a **primary** and up to two
+**backups**, kept in order. Relays need no changes: each one works on its own
+as in §6.2–§6.5, and a grant (§6.5) names no relay, so the same grant works at
+every relay where the phone is registered.
+
+**Desktop.**
+
+- `relays` = the primary followed by the backups, `https` URLs with a host,
+  pairwise distinct after normalisation (lower-case scheme and host, the port
+  compared as a number with the default port dropped, no trailing slash).
+  Hosts must be ASCII: write an internationalised name in its `xn--` form.
+  Two URLs that reach the same relay under different names (aliases) can't be
+  detected; don't list a relay twice. Configured with `silo-agent relay set URL
+  [URL…]` (replaces the list; the first URL is the primary), `relay add URL`
+  (appends a backup) and `relay remove URL`. `init --relay` sets the primary.
+- Keeps a WebSocket (§6.2) open to **every** relay in the list, so a reply that
+  arrives through any of them is delivered at once.
+- **Push with failover:** `POST /v1/push` goes to the relays in order. A
+  connection error, timeout, `5xx`, `429`, `401`, `403`, `404` or `410` moves on
+  to the next relay (the phone may not be registered there yet, that relay may
+  be down or throttled, or a private relay may not list this desktop). `2xx`
+  stops. Any other `4xx` is not retried elsewhere (`413` switches to the fetch
+  path, §6.3). When every relay fails, the push fails with the first relay's
+  error.
+- **Fetch path:** for a large request the desktop stashes the envelope at the
+  relay it is about to push through, then pushes the `fetch` notice there; on
+  failover the next relay gets its own stash first. `fetch.relay` keeps its v1
+  meaning ("a relay stash may hold it"); the notice does not say which relay.
+- Every desktop → phone push (`sign_request`, `pair_ack`, `pair_revoke`,
+  `relay_update`) uses the same failover.
+- Tombstones (§4.5) and pending `relay_update`s (§4.6) keep the relay list in
+  force when they were created.
+
+**Telling the phone.** Phones that support backups list `"relays"` in
+`features` (§4.3, §4.4; see §4.1.1 for how features work). `relay_update`
+(§4.6) gains an optional `relays` array:
+
+```json
+{ "relay": "https://relay.example.com",
+  "relays": ["https://relay.example.com", "https://backup.example.net"],
+  "reply": { "endpoints": ["http://100.101.102.103:7465"], "relay": true } }
+```
+
+- `relays[0]` MUST equal `relay`; `relays` absent means `[relay]` (or none
+  when `relay` is absent too). At most three entries, each an `https` URL with
+  a host, no duplicates; otherwise the phone rejects the message (`400`).
+- The desktop sends a `relay_update` with `relays` to every phone that lists the
+  feature and holds a grant: right after pairing when it has backups, and
+  whenever the list changes. It is pushed through the **previous** list with
+  failover and retried as in §4.6.
+- A phone without the feature gets a `relay_update` (without `relays`) only
+  when the primary changes, exactly as in v1. It keeps using the primary alone.
+- A phone that holds no grant (for example because no relay could notify it)
+  can't be told; it keeps the list it has until it is paired again.
+- A pending move or tombstone is given up only when **every** relay answered
+  with a final error (§4.5, §4.6); if any relay failed transiently, it is
+  retried.
+- The pairing link (§5) still carries only the primary.
+
+**Phone.**
+
+- Stores the list for that desktop. A phone with the feature that receives a
+  `relay_update` without `relays` treats it as a one-relay list.
+- A `relay_update` can overtake the `pair_ack` that confirms a new pairing
+  (pushes are not ordered). A valid `relay_update` from a desktop whose pairing
+  is not yet confirmed is therefore kept (the newest one only) and applied once
+  the pairing is confirmed; it is dropped if the pairing is declined or expires.
+- Registers (§6.5) at every relay in the list that can notify this app (its
+  `/v1/info` lists the app's topic). It gives the desktop a grant when at
+  least one registration succeeded (or, before the app has a push token, when
+  at least one relay can notify it; it registers once the token arrives), and sends it in the `phone_update` of
+  step 2 of §4.6. Relays that cannot notify this app are still used for
+  replies and stashes.
+- Revokes the desktop's grants at relays that left the list, and unregisters
+  there when no other desktop uses them (§6.5).
+- Replies (§6.2) try `reply.endpoints`, then, if `reply.relay`, the relays in
+  order. The fetch path (§6.3) tries `fetch.endpoints`, then, if
+  `fetch.relay`, the stash at each relay in order.
+- Between relays, two `4xx` answers are not final, because another relay may
+  still succeed: `429` (that relay is throttling) and, on the fetch path, `404`
+  (the notice doesn't say which relay holds the stash). Every other `4xx` stops
+  as in §6.2. A `429` or `404` from the last relay is final.
+- Unpairing revokes the grant at every relay of that desktop.
+- Relay URLs come only from pairing or an authenticated `relay_update`, never
+  from a push or notice.
+
+**Compatibility.** A v1.1 phone ignores `relays` and uses the primary. A
+v1.1 desktop never sends `relays`. Relays are unchanged, so any mix of relay
+versions works.
 
 ## 7. Classifying data to sign
 
