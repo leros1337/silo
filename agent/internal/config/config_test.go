@@ -271,3 +271,20 @@ func TestSaveOmitsEmptyBackups(t *testing.T) {
 		t.Fatalf("%s", raw)
 	}
 }
+
+func TestNotificationsSetting(t *testing.T) {
+	c := Defaults()
+	if !c.NotificationsOn() {
+		t.Fatal("notifications are on by default")
+	}
+	c.SetNotifications(false)
+	b, _ := json.Marshal(c)
+	if c.NotificationsOn() || !strings.Contains(string(b), `"notifications":false`) {
+		t.Fatalf("off: %s", b)
+	}
+	c.SetNotifications(true)
+	b, _ = json.Marshal(c)
+	if !c.NotificationsOn() || strings.Contains(string(b), "notifications") {
+		t.Fatalf("on is stored as absent: %s", b)
+	}
+}

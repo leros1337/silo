@@ -10,7 +10,7 @@ and sent to the phone for approval. The wire protocol is `../proto/PROTOCOL.md`.
 |---|---|---|---|
 | macOS, Linux (Homebrew) | `brew install leros1337/tap/silo-agent` | `silo-agent update` (runs `brew upgrade leros1337/tap/silo-agent`, then restarts the agent) | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `brew uninstall silo-agent` |
 | Windows | zip from [Releases](https://github.com/leros1337/silo/releases/latest), extracted to a folder that stays put, then `.\silo-agent.exe path install` (soon: `winget install leros1337.SiloAgent`, under review) | `silo-agent update` (zip: replaces both `.exe` files; winget: runs `winget upgrade`) | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `winget uninstall leros1337.SiloAgent` (zip: `silo-agent path uninstall`, delete the folder) |
-| macOS, Linux (tarball) | extract `silo-agent` from the release into `~/.local/bin`, or anywhere and `./silo-agent path install` | `silo-agent update` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, `silo-agent path uninstall`, delete the binary |
+| macOS, Linux (tarball) | extract `silo-agent` (and, on macOS, `SiloAgent.app` next to it) from the release into `~/.local/bin`, or anywhere and `./silo-agent path install` | `silo-agent update` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, `silo-agent path uninstall`, delete the binary (and `SiloAgent.app`) |
 
 Run `service uninstall` before removing the package: neither Homebrew
 formulae nor winget portable packages can run cleanup, so the LaunchAgent,
@@ -60,7 +60,9 @@ updates according to how silo-agent was installed:
   binary's directory (`sudo silo-agent update` for `/usr/local/bin`; then run
   `silo-agent restart` as your user). On macOS a Developer ID signed release
   keeps its Keychain access; an ad-hoc signed one is asked again, as after a
-  `brew upgrade`.
+  `brew upgrade`. On macOS the notification helper `SiloAgent.app` next to
+  the binary is replaced too (or added, coming from a release without it):
+  the new bundle is written beside the old one and swapped in with a rename.
 - **Release zip (Windows):** the same download and checks, then both
   `silo-agent.exe` and `silo-agentw.exe` are replaced. A running `.exe` can be
   renamed but not overwritten, so each old file becomes `<name>.old` and the
@@ -346,6 +348,41 @@ With the `authorized_keys` line from `action show`, the server runs only that co
 for that key, so use a separate key for normal logins. An iPhone app without action
 support shows a plain login. `action add` warns about that, and the phone tells the
 agent which features it supports.
+
+### Desktop notifications
+
+The agent shows a notification on the desktop when it sends a sign request to
+the phone, and replaces it with the outcome: approved, denied, expired (the
+phone did not answer), cancelled (the ssh or git client went away) or failed.
+
+| | approved | denied |
+|---|---|---|
+| title | Signed request from git | Denied on iPhone |
+| body | Using key GitHub · approved on iPhone | Git signature from git · key GitHub |
+
+```sh
+silo-agent notify            # on or off, and whether this desktop can show them
+silo-agent notify off        # saved in config.json ("notifications": false); restarts the agent
+silo-agent notify on
+silo-agent notify test       # a sample request and its approval
+```
+
+- **macOS:** through `SiloAgent.app`, a small helper bundle (no Dock icon) that
+  ships next to `silo-agent` in the release archive, or in `libexec` with
+  Homebrew. macOS asks once whether "Silo Agent" may send notifications;
+  change it later in System Settings › Notifications › Silo Agent. Without
+  the bundle (e.g. a `go build` binary) the agent runs without
+  notifications and logs why.
+- **Windows:** toasts from "Silo" (registered per user under
+  `HKCU\Software\Classes\AppUserModelId\pro.neechan.silo.agent`, removed by
+  `service uninstall`), through Windows PowerShell. Turn them off per app in
+  Settings › System › Notifications.
+- **Linux:** `notify-send` (libnotify) when it is on `PATH`; otherwise none.
+
+Notifications never change what is signed: they only report it, and a full
+queue or a slow desktop drops them rather than delay a request. Process names
+and arguments shown come from the requesting process and are cut to 60
+characters with control characters removed.
 
 ### Unpairing
 

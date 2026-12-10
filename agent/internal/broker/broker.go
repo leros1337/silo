@@ -81,6 +81,9 @@ type Config struct {
 	MaxPending int
 	// KeyRatePerMinute caps requests per key (default 30; burst is a third of it).
 	KeyRatePerMinute int
+	// OnEvent, if set, hears each step of every request (desktop
+	// notifications). It is called on the signing goroutine and must not block.
+	OnEvent func(Event)
 }
 
 type pending struct {
@@ -99,6 +102,7 @@ type Broker struct {
 	now     func() time.Time
 	reply   func() msg.Reply
 	log     *slog.Logger
+	onEvent func(Event)
 
 	maxPending int
 	keyRate    int // per minute
@@ -112,7 +116,7 @@ type Broker struct {
 func New(c Config) *Broker {
 	b := &Broker{id: c.Identity, phones: c.Phones, pusher: c.Pusher, timeout: c.Timeout, now: c.Now,
 		reply: c.Reply, log: c.Log, pending: map[string]*pending{}, buckets: map[string]*ratelimit.Bucket{},
-		maxPending: c.MaxPending, keyRate: c.KeyRatePerMinute}
+		maxPending: c.MaxPending, keyRate: c.KeyRatePerMinute, onEvent: c.OnEvent}
 	if b.maxPending <= 0 {
 		b.maxPending = DefaultMaxPending
 	}
@@ -172,22 +176,42 @@ func (b *Broker) Sign(ctx context.Context, keyBlob, data []byte, flags uint32, s
 	}
 	defer b.remove(id)
 
+	class := sshwire.Classify(data)
 	log := b.log.With("req", id, "phone", phone.Name, "key", key.Name, "fp", sshwire.Fingerprint(keyBlob))
-	log.Info("sign request", "kind", sshwire.Classify(data).Kind)
+	log.Info("sign request", "kind", class.Kind)
 	start := time.Now()
 
+	ev := Event{ID: id, Phone: phone.Name, Key: key.Name, Data: class}
+	if sc != nil {
+		ev.Process, ev.Action = sc.Process, sc.Action
+	}
+	sig, kind, err := b.await(ctx, log, start, phone, env, p, keyBlob, data, func() {
+		e := ev
+		e.Kind = EventSent
+		b.emit(e)
+	})
+	ev.Kind, ev.Err = kind, err
+	b.emit(ev)
+	return sig, err
+}
+
+// await pushes the request, waits for its outcome and names it for Event;
+// sent runs once the push succeeded.
+func (b *Broker) await(ctx context.Context, log *slog.Logger, start time.Time, phone store.Phone, env *proto.Envelope,
+	p *pending, keyBlob, data []byte, sent func()) ([]byte, EventKind, error) {
 	ctx, cancel := context.WithTimeout(ctx, b.timeout)
 	defer cancel()
 	if err := b.pusher.Push(ctx, phone, env); err != nil {
 		log.Warn("push failed", "err", err)
-		return nil, fmt.Errorf("silo: push to %s: %w", phone.Name, err)
+		return nil, EventFailed, fmt.Errorf("silo: push to %s: %w", phone.Name, err)
 	}
+	sent()
 
 	var resp msg.SignResponse
 	select {
 	case err := <-p.failed:
 		log.Info("sign request aborted", "err", err)
-		return nil, err
+		return nil, EventFailed, err
 	case resp = <-p.ch:
 	case <-ctx.Done():
 		cause := context.Cause(ctx)
@@ -196,30 +220,30 @@ func (b *Broker) Sign(ctx context.Context, keyBlob, data []byte, flags uint32, s
 			// TODO(v2): tell the phone with a `sign_cancel` envelope so it
 			// can withdraw the notification; for now it just expires.
 			log.Info("client disconnected, request cancelled", "after", time.Since(start).Round(time.Millisecond))
-			return nil, ErrClientDisconnected
+			return nil, EventCancelled, ErrClientDisconnected
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			log.Warn("sign request timed out", "after", time.Since(start).Round(time.Millisecond))
-			return nil, ErrTimeout
+			return nil, EventExpired, ErrTimeout
 		}
-		return nil, ctx.Err()
+		return nil, EventCancelled, ctx.Err()
 	}
 
 	switch resp.Status {
 	case msg.StatusApproved:
 		if err := sshwire.VerifySignatureBlob(keyBlob, data, resp.Signature); err != nil {
 			log.Error("phone returned invalid signature", "err", err)
-			return nil, ErrBadSignature
+			return nil, EventFailed, ErrBadSignature
 		}
 		log.Info("sign approved", "after", time.Since(start).Round(time.Millisecond))
-		return resp.Signature, nil
+		return resp.Signature, EventApproved, nil
 	case msg.StatusDenied:
 		log.Info("sign denied")
-		return nil, ErrDenied
+		return nil, EventDenied, ErrDenied
 	case msg.StatusError:
 		log.Warn("phone error", "err", resp.Error)
-		return nil, fmt.Errorf("%w: %s", ErrPhone, resp.Error)
+		return nil, EventFailed, fmt.Errorf("%w: %s", ErrPhone, resp.Error)
 	default:
-		return nil, fmt.Errorf("%w: status %q", ErrBadResponse, resp.Status)
+		return nil, EventFailed, fmt.Errorf("%w: status %q", ErrBadResponse, resp.Status)
 	}
 }
 

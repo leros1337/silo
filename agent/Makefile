@@ -35,9 +35,19 @@ lint:
 	$(GO) vet ./...
 	$(STATICCHECK) ./...
 
+# macOS also gets SiloAgent.app, the notification helper (cmd/silo-notify):
+# notifications need an app bundle to show Silo's name and icon. It is ad-hoc
+# signed here; the release signs it with the Developer ID.
+APP_VERSION := $(or $(shell echo '$(VERSION)' | sed -nE 's/^(agent\/)?v?([0-9]+\.[0-9]+\.[0-9]+).*/\2/p'),0.0.0)
 darwin: darwin-arm64 darwin-amd64
 darwin-%:
 	CGO_ENABLED=1 GOOS=darwin GOARCH=$* $(GOBUILD) -ldflags '$(LDFLAGS)' -o $(DIST)/darwin-$*/silo-agent $(PKG)
+	rm -rf $(DIST)/darwin-$*/SiloAgent.app
+	mkdir -p $(DIST)/darwin-$*/SiloAgent.app/Contents/MacOS $(DIST)/darwin-$*/SiloAgent.app/Contents/Resources
+	CGO_ENABLED=1 GOOS=darwin GOARCH=$* $(GOBUILD) -ldflags '-s -w' -o $(DIST)/darwin-$*/SiloAgent.app/Contents/MacOS/silo-notify ./cmd/silo-notify
+	sed 's/@VERSION@/$(APP_VERSION)/g' packaging/macos/Info.plist.in > $(DIST)/darwin-$*/SiloAgent.app/Contents/Info.plist
+	cp packaging/macos/AppIcon.icns $(DIST)/darwin-$*/SiloAgent.app/Contents/Resources/
+	codesign --force --sign - $(DIST)/darwin-$*/SiloAgent.app
 
 windows: windows-amd64 windows-arm64
 windows-%:
