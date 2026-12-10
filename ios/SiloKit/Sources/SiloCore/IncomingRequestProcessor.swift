@@ -179,6 +179,7 @@ public struct IncomingRequestProcessor: Sendable {
         guard t <= req.expires else { throw .expired }
         let pending = PendingRequest(id: env.id, desktopID: desktop.id, desktopName: desktop.name, receivedAt: t, request: req)
         do { try container.pending.save(pending) } catch { throw .badRequest }
+        container.recordRequest(desktopID: desktop.id, at: Date(timeIntervalSince1970: TimeInterval(t)))
         return pending
     }
 

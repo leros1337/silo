@@ -106,11 +106,20 @@ public struct DeliveryClient: Sendable {
 
     /// `GET {endpoint}/v1/health` → 200 `{"ok":true,"id":"<desktop id>"}`.
     func isHealthy(_ endpoint: URL, desktopID: String) async -> Bool {
+        await health(of: endpoint, desktopID: desktopID) != nil
+    }
+
+    /// §6.1 `GET {endpoint}/v1/health` (2 s): the round trip when this desktop
+    /// answers 200 with its own id, else nil (another desktop at that address,
+    /// an error, or no answer).
+    public func health(of endpoint: URL, desktopID: String) async -> Duration? {
         struct Health: Decodable { var id: String }
+        let clock = ContinuousClock()
+        let start = clock.now
         guard case let .some((status, body)) = await get(Self.appending(["v1", "health"], to: endpoint), timeout: Self.endpointTimeout),
-              status == 200, let h = try? JSONDecoder().decode(Health.self, from: body)
-        else { return false }
-        return h.id == desktopID
+              status == 200, let h = try? JSONDecoder().decode(Health.self, from: body), h.id == desktopID
+        else { return nil }
+        return clock.now - start
     }
 
     /// §6.3 fetch path: `GET {endpoint}/v1/outbox/{id}` for each endpoint (2 s

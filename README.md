@@ -164,6 +164,8 @@ Details and the threat analysis behind these choices are in [`proto/PROTOCOL.md`
   - `none`: no notifications.
 
   Access can be `public` or `private` (an allowlist of desktops). See [`relayd/README.md`](relayd/README.md).
+- **One relay per desktop, any mix per phone:** each desktop uses exactly one relay (or none), but different desktops can use different relays. One can stay on the public relay while another uses your own `relayd`. The phone registers for notifications at every relay its desktops use, and Settings › Relays lists them with the desktops on each. A desktop can't have backup relays: if its relay is down, its requests still reach the phone over Tailscale while Silo is open.
+- **Connection status:** the cloud at the top left of the app turns green when the relays answer; tap it to check again and retry the relay. The Desktops tab shows each desktop's status: whether this iPhone reaches it directly (through the Tailscale app, or a router that routes Tailscale addresses), whether it is connected to its relay (relays from this version on), and when it last sent a request.
 
 ## Development
 

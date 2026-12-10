@@ -37,7 +37,11 @@ struct RequestsView: View {
                 }
             }
             .navigationTitle("Requests")
-            .refreshable { model.refresh() }
+            .connectionIndicator()
+            .refreshable {
+                model.refresh()
+                await model.refreshConnection()
+            }
         }
     }
 }
