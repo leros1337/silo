@@ -69,6 +69,55 @@ ssh / git ─► silo-agent ──(1) push, E2E encrypted──► relay ─► 
                  └──(2) signature: Tailscale direct, or relay fallback ─┘
 ```
 
+## Use it
+
+### Approve SSH logins and git
+
+1. Put the phone's public key where you log in. `silo-agent keys` prints it. Add it to
+   `~/.ssh/authorized_keys` on servers, or as an SSH key on GitHub or GitLab (add it again
+   as a *signing* key for verified commits).
+2. Point ssh at the agent: `silo-agent ssh-config install` adds `IdentityAgent` to
+   `~/.ssh/config`, or set `SSH_AUTH_SOCK` to the socket that `silo-agent keys` shows.
+3. Use ssh and git as usual:
+
+   ```sh
+   ssh deploy@web1          # the phone asks: SSH login as deploy to web1
+   git pull                 # SSH login as git to github.com
+   git commit -S -m "..."   # git commit signature
+   ```
+
+   Approve with Face ID and the command carries on. Deny it, and ssh fails with
+   `Permission denied (publickey)`.
+
+### Approve a specific command: actions
+
+A normal approval says *who* logs in *where*, not what runs after that. An **action**
+is a command saved on the desktop, either an SSH command or `git pull|fetch|push` in
+one repository. When it runs, the phone shows **the exact command** before you approve:
+
+```sh
+silo-agent action add app-pull --git ~/src/app -- git pull --ff-only
+silo-agent action add web-restart --ssh deploy@web1 -- sudo systemctl restart web
+
+silo-agent action run app-pull           # the phone shows "git pull --ff-only" in ~/src/app
+silo-agent action run app-pull --json    # for scripts and AI agents: {"exit":0,"output":"<base64>","logins":1}
+silo-agent action list                   # also: show NAME, remove NAME
+```
+
+The agent runs the command itself:
+- **One key only:** it gets a one-shot agent socket that offers only the action's key.
+- **Pinned server:** your `~/.ssh/config` is not used, and the server's host key is pinned.
+- **Limits:** each run has a login limit and a timeout.
+
+This makes actions a good fit for AI coding agents. Allow them `silo-agent action run`
+and they can pull or deploy only what you defined, and only after you have seen the
+command on the phone.
+
+`silo-agent action show NAME` also prints an `authorized_keys` line that pins the command
+on the server, so that key can run only that command. Actions need the current iPhone
+app; older versions show a plain login. Details:
+[`agent/README.md`](agent/README.md#actions-commands-approved-on-the-phone).
+
 ## Repository
 
 | Dir | What | Stack |
