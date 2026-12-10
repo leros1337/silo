@@ -51,6 +51,7 @@ type Limits struct {
 	StashPerDesktop    Rule `toml:"stash_put_per_desktop"`
 	UnauthPerIP        Rule `toml:"unauthenticated_per_ip"`
 	ClaimsPerPhone     Rule `toml:"claims_per_phone"`
+	StatusPerDevice    Rule `toml:"status_per_device"`
 	// MaxBody caps every request body (bytes).
 	MaxBody int `toml:"max_body"`
 }
@@ -118,6 +119,7 @@ func DefaultLimits() Limits {
 		StashPerDesktop:    hourly(120, 30),
 		UnauthPerIP:        Rule{Rate: 60, Per: Duration(time.Minute), Burst: 60},
 		ClaimsPerPhone:     hourly(3, 3),
+		StatusPerDevice:    Rule{Rate: 60, Per: Duration(time.Minute), Burst: 60},
 		MaxBody:            64 << 10,
 	}
 }
@@ -168,7 +170,7 @@ func (c *Config) applyEnvLimits(getenv func(string) string) error {
 	for name, r := range map[string]*Rule{
 		"PUSH_DESKTOP": &l.PushPerDesktop, "PUSH_PHONE": &l.PushPerPhone, "REGISTER_IP": &l.RegistrationsPerIP,
 		"CLAIM_PHONE": &l.ClaimsPerPhone, "WS_DESKTOP": &l.WSPerDesktop, "STASH_DESKTOP": &l.StashPerDesktop,
-		"UNAUTH_IP": &l.UnauthPerIP,
+		"UNAUTH_IP": &l.UnauthPerIP, "STATUS_DEVICE": &l.StatusPerDevice,
 	} {
 		v := strings.TrimSpace(getenv("RELAYD_LIMIT_" + name))
 		if v == "" {
@@ -338,7 +340,7 @@ func (c *Config) Validate() error {
 		"push_per_desktop": l.PushPerDesktop, "push_per_phone": l.PushPerPhone,
 		"registrations_per_ip": l.RegistrationsPerIP, "ws_connects_per_desktop": l.WSPerDesktop,
 		"stash_put_per_desktop": l.StashPerDesktop, "unauthenticated_per_ip": l.UnauthPerIP,
-		"claims_per_phone": l.ClaimsPerPhone,
+		"claims_per_phone": l.ClaimsPerPhone, "status_per_device": l.StatusPerDevice,
 	} {
 		if r.Rate < 0 || r.Burst < 0 || r.Per < 0 || (r.Rate > 0 && (r.Per == 0 || r.Burst == 0)) {
 			bad("limits.%s: rate, per and burst must be positive (rate = 0 disables)", name)

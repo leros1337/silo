@@ -108,7 +108,7 @@ Secrets are best passed by environment or file:
 | `RELAYD_MODE`, `RELAYD_ALLOWED_DESKTOPS` | `public`/`private`, comma-separated ids |
 | `RELAYD_PUSH`, `RELAYD_UPSTREAM_URL` | push mode, upstream URL |
 | `RELAYD_STORAGE_PATH`, `RELAYD_TRUSTED_PROXIES`, `RELAYD_TLS_MODE`, `RELAYD_TLS_DOMAINS` | |
-| `RELAYD_LIMIT_<NAME>` | `<count>/<seconds>[/<burst>]` or `off`; names `PUSH_DESKTOP`, `PUSH_PHONE`, `REGISTER_IP`, `CLAIM_PHONE`, `WS_DESKTOP`, `STASH_DESKTOP`, `UNAUTH_IP` (the Worker's `LIMIT_*` format) |
+| `RELAYD_LIMIT_<NAME>` | `<count>/<seconds>[/<burst>]` or `off`; names `PUSH_DESKTOP`, `PUSH_PHONE`, `REGISTER_IP`, `CLAIM_PHONE`, `WS_DESKTOP`, `STASH_DESKTOP`, `UNAUTH_IP`, `STATUS_DEVICE` (the Worker's `LIMIT_*` format) |
 
 relayd prints the effective configuration, with secrets redacted, at every
 start. `relayd -check -config FILE` validates a configuration and prints it

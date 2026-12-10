@@ -72,11 +72,11 @@ func FromConfig(c config.Config) (Options, error) {
 }
 
 type limiters struct {
-	pushDesktop, pushPhone, register, ws, stash, unauth, claim *limit.Limiter
+	pushDesktop, pushPhone, register, ws, stash, unauth, claim, status *limit.Limiter
 }
 
 func (l *limiters) all() []*limit.Limiter {
-	return []*limit.Limiter{l.pushDesktop, l.pushPhone, l.register, l.ws, l.stash, l.unauth, l.claim}
+	return []*limit.Limiter{l.pushDesktop, l.pushPhone, l.register, l.ws, l.stash, l.unauth, l.claim, l.status}
 }
 
 // Server is the relay. It implements http.Handler.
@@ -161,6 +161,7 @@ func New(o Options) (*Server, error) {
 		stash:       limit.New(rule(l.StashPerDesktop), o.Now),
 		unauth:      limit.New(rule(l.UnauthPerIP), o.Now),
 		claim:       limit.New(rule(l.ClaimsPerPhone), o.Now),
+		status:      limit.New(rule(l.StatusPerDevice), o.Now),
 	}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /v1/health", s.health)
@@ -173,6 +174,7 @@ func New(o Options) (*Server, error) {
 	m.HandleFunc("POST /v1/push", s.push)
 	m.HandleFunc("GET /v1/relay/{desktop}/ws", s.ws)
 	m.HandleFunc("POST /v1/relay/{desktop}", s.relayPost)
+	m.HandleFunc("GET /v1/relay/{desktop}/status", s.relayStatus)
 	m.HandleFunc("PUT /v1/relay/{desktop}/stash/{id}", s.stashPut)
 	m.HandleFunc("GET /v1/relay/{desktop}/stash/{id}", s.stashGet)
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
