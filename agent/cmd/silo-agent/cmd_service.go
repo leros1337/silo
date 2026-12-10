@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
 
 	"github.com/leros1337/silo/agent/internal/config"
+	"github.com/leros1337/silo/agent/internal/notify"
 	"github.com/leros1337/silo/agent/internal/service"
 )
 
@@ -63,7 +65,14 @@ func cmdService(e *env, args []string) error {
 	case "install":
 		return mgr.Install(ctx, e.stdout)
 	case "uninstall":
-		return mgr.Uninstall(ctx, e.stdout)
+		if err := mgr.Uninstall(ctx, e.stdout); err != nil {
+			return err
+		}
+		// Windows: the toast registration under HKCU.
+		if err := notify.Unregister(); err != nil {
+			fmt.Fprintf(e.stderr, "warning: notifications: %v\n", err)
+		}
+		return nil
 	case "restart":
 		return mgr.Restart(ctx, e.stdout)
 	default:

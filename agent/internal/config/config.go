@@ -120,6 +120,23 @@ type Config struct {
 	MaxPendingRequests int `json:"max_pending_requests,omitempty"`
 	// SignRequestsPerMinute caps sign requests per key (default 30).
 	SignRequestsPerMinute int `json:"sign_requests_per_minute,omitempty"`
+	// Notifications turns desktop notifications for sign requests on or off
+	// (absent = on). Use NotificationsOn.
+	Notifications *bool `json:"notifications,omitempty"`
+}
+
+// NotificationsOn reports whether desktop notifications are on (the default).
+func (c Config) NotificationsOn() bool { return c.Notifications == nil || *c.Notifications }
+
+// SetNotifications turns desktop notifications on or off; on is stored as
+// absent, the default.
+func (c *Config) SetNotifications(on bool) {
+	if on {
+		c.Notifications = nil
+		return
+	}
+	off := false
+	c.Notifications = &off
 }
 
 // Defaults returns the built-in configuration.

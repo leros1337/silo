@@ -40,6 +40,7 @@ commands:
             | add <url> | remove <url>  (first = primary, up to 2 backups)
   action    named commands that need an SSH login; the phone shows the command:
             action add | run | list | show | remove  (see: action help)
+  notify    desktop notifications for sign requests: notify [status | on | off | test]
   service   start at login: service install [--set-env] | uninstall | status | restart
   update    install the latest signed release, or run brew / winget for their installs (--check only reports)
   ssh-config  point ~/.ssh/config at the agent: ssh-config install [--host P]... | uninstall | status
@@ -114,7 +115,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 		"init": cmdInit, "start": cmdStart, "run": cmdStart, "restart": cmdRestart, "pair": cmdPair, "status": cmdStatus,
 		"keys": cmdKeys, "unpair": cmdUnpair, "version": cmdVersion, "service": cmdService,
 		"update": cmdUpdate, "ssh-config": cmdSSHConfig, "path": cmdPath,
-		"relay": cmdRelay, "action": cmdAction,
+		"relay": cmdRelay, "action": cmdAction, "notify": cmdNotify,
 	}
 	cmd, ok := cmds[rest[0]]
 	if !ok {

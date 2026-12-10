@@ -265,7 +265,7 @@ func replyEndpoints(e *env, cfg config.Config) []string {
 	return []string{}
 }
 
-// restartAgent makes a running agent pick up the new relay: through the
+// restartAgent makes a running agent pick up a config change: through the
 // service manager when auto-start is installed, else it asks the user
 // (replaced in tests).
 var restartAgent = func(e *env, cfg config.Config) {
@@ -285,7 +285,7 @@ var restartAgent = func(e *env, cfg config.Config) {
 	}
 	if c, err := listener.Dial(cfg.AgentAddress(), time.Second); err == nil {
 		_ = c.Close()
-		fmt.Fprintf(e.stdout, "\nRestart the running agent so it connects to the new relay (stop `silo-agent start` and start it again).\n")
+		fmt.Fprintf(e.stdout, "\nRestart the running agent so it picks up the change (stop `silo-agent start` and start it again).\n")
 		return
 	}
 	fmt.Fprintf(e.stdout, "\nStart the agent (`silo-agent service install` or `silo-agent start`); it delivers what is still pending.\n")

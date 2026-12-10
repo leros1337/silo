@@ -21,6 +21,7 @@ import (
 	"github.com/leros1337/silo/agent/internal/config"
 	"github.com/leros1337/silo/agent/internal/inbox"
 	"github.com/leros1337/silo/agent/internal/listener"
+	"github.com/leros1337/silo/agent/internal/notify"
 	"github.com/leros1337/silo/agent/internal/pairing"
 	"github.com/leros1337/silo/agent/internal/ratelimit"
 	"github.com/leros1337/silo/agent/internal/relay"
@@ -119,6 +120,9 @@ type Options struct {
 	// StoreWatchInterval is how often the daemon checks phones.json for
 	// phones removed by another process (`silo-agent unpair`), default 1 s.
 	StoreWatchInterval time.Duration
+	// Notifications shows sign requests on the desktop; default: the
+	// platform's notifications when config.json has them on (nil there = none).
+	Notifications notify.Poster
 }
 
 const (
@@ -144,6 +148,7 @@ const (
 
 // Daemon is a running agent.
 type Daemon struct {
+	notifier *notify.Notifier // nil: notifications off or unavailable
 	cfg      config.Config
 	id       *proto.Identity
 	log      *slog.Logger
@@ -252,11 +257,12 @@ func New(o Options) (*Daemon, error) {
 		return err
 	})
 
+	d.notifier = newNotifier(o, log.With("component", "notify"))
 	d.broker = broker.New(broker.Config{
 		Identity: o.Identity, Phones: st, Pusher: recheckingPusher, Timeout: o.Config.RequestTimeout.D(), Now: now,
 		Reply: func() msg.Reply { return msg.Reply{Endpoints: d.inboxes.Endpoints(), Relay: len(d.relays) > 0} },
 		Log:   log.With("component", "broker"), MaxPending: o.Config.MaxPendingRequests,
-		KeyRatePerMinute: o.Config.SignRequestsPerMinute,
+		KeyRatePerMinute: o.Config.SignRequestsPerMinute, OnEvent: d.notifier.Event,
 	})
 	d.inbox = &inbox.Handler{
 		Identity: o.Identity, Store: st, Replay: replay.New(replay.DefaultTTL, now), Broker: d.broker,
@@ -568,6 +574,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.stateMu.Unlock()
 	d.saveState(d.inboxes.Endpoints())
 	defer func() { _ = fsutil.Remove(d.paths.State()) }()
+
+	if d.notifier != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d.notifier.Run(ctx)
+		}()
+	}
 
 	wg.Add(1)
 	go func() {
