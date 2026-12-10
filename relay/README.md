@@ -82,6 +82,7 @@ Defaults, overridable with vars (`"<count>/<seconds>[/<burst>]"` or `"off"`):
 | `LIMIT_WS_DESKTOP` | `30/3600` | WebSocket connects per desktop |
 | `LIMIT_STASH_DESKTOP` | `120/3600` | stash PUT per desktop |
 | `LIMIT_UNAUTH_IP` | `60/60` | relay POST and stash GET per client IP |
+| `LIMIT_STATUS_DEVICE` | `60/60` | `GET /v1/relay/{desktopId}/status` per authenticated device id |
 
 The unauthenticated per-IP limit uses the `RELAY_LIMITER` Workers Rate
 Limiting binding (60 / 60 s, `wrangler.jsonc`) unless `LIMIT_UNAUTH_IP` is

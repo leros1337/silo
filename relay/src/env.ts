@@ -34,6 +34,7 @@ export interface RelayEnv {
   LIMIT_WS_DESKTOP?: string;
   LIMIT_STASH_DESKTOP?: string;
   LIMIT_UNAUTH_IP?: string;
+  LIMIT_STATUS_DEVICE?: string;
 
   /** Workers Rate Limiting binding for unauthenticated per-IP traffic (optional). */
   RELAY_LIMITER?: { limit(opts: { key: string }): Promise<{ success: boolean }> };
