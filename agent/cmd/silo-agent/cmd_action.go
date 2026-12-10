@@ -254,13 +254,21 @@ func actionShow(e *env, name string) error {
 func actionRun(e *env, args []string) error {
 	fs := newFlags(e, "action run")
 	asJSON := fs.Bool("json", false, "print the result as JSON")
+	// Flags may come before or after NAME: parsing stops at the name, so parse
+	// what follows it again.
 	if err := parse(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
+	if fs.NArg() < 1 {
 		return usageError{"usage: silo-agent action run NAME [--json]"}
 	}
 	name := fs.Arg(0)
+	if err := parse(fs, fs.Args()[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return usageError{"usage: silo-agent action run NAME [--json]"}
+	}
 	cfg, _, err := e.load(false)
 	if err != nil {
 		return err
