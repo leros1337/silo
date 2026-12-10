@@ -30,9 +30,12 @@ the `release` environment secret `WINGET_TOKEN`.
   `silo-agent` into `%LOCALAPPDATA%\Microsoft\WinGet\Links`. That folder does
   not change between versions, so the HKCU Run value written by
   `silo-agent service install` survives upgrades.
-- **Upgrade:** a running `silo-agentw.exe` locks the package folder. Stop it
-  first: `silo-agent service uninstall`, `winget upgrade leros1337.SiloAgent`,
-  `silo-agent service install`.
+- **Upgrade:** `silo-agent update` does it: it moves the running
+  `silo-agent.exe` / `silo-agentw.exe` out of the package folder (winget cannot
+  delete a running .exe), runs `winget upgrade --id leros1337.SiloAgent
+  --exact`, puts the old files back if winget fails, and restarts the agent.
+  A plain `winget upgrade` fails while the agent runs: stop it first
+  (`silo-agent service uninstall`, upgrade, `silo-agent service install`).
 - **Uninstall:** winget cannot run cleanup for portable packages. Run
   `silo-agent service uninstall` before `winget uninstall leros1337.SiloAgent`,
   or the Run value stays behind pointing at a missing file. Your config in

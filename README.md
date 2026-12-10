@@ -32,7 +32,11 @@ Silo is free on the App Store, for iPhone with iOS 18 or later:
 |---|---|
 | **macOS, Linux** (Homebrew) | `brew install leros1337/tap/silo-agent` |
 | **Windows** | zip for x64 or ARM from [Releases](https://github.com/leros1337/silo/releases/latest) (winget `leros1337.SiloAgent` is under review) |
-| **Linux** (no Homebrew) | archive from [Releases](https://github.com/leros1337/silo/releases/latest); then `silo-agent update` keeps it current |
+| **macOS, Linux** (no Homebrew) | archive from [Releases](https://github.com/leros1337/silo/releases/latest) |
+
+`silo-agent update` keeps any of these current: it installs a signed release
+in place, or runs `brew upgrade` / `winget upgrade` for those installs, and
+restarts the agent.
 
 ```sh
 silo-agent init               # desktop identity and config (public relay by default)
