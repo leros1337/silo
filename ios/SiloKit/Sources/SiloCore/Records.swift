@@ -27,8 +27,14 @@ public struct DesktopRecord: Codable, Hashable, Sendable, Identifiable {
     /// Set when a `relay_update` was applied; cleared once a `phone_update` reached
     /// the desktop (§4.6 step 2), so a failed delivery is retried on the next activation.
     public var relayChangePending: Bool?
+    /// Optional features (`PhoneFeature`) this desktop has been told about, in a
+    /// `pair_confirm` or a delivered `phone_update`. Absent in records from older
+    /// builds: those desktops get one `phone_update` (§4.1.1 compatibility).
+    public var announcedFeatures: [String]?
 
     public var isConfirmed: Bool { confirmed ?? true }
+    /// A confirmed desktop that doesn't know this app's current features yet.
+    public var needsFeatureAnnouncement: Bool { isConfirmed && (announcedFeatures ?? []) != PhoneFeature.supported }
     public var isRelayChangePending: Bool { relayChangePending ?? false }
     /// §5 fingerprint of the desktop's signing key, e.g. `6020-0D67-F930-6555`.
     public var fingerprint: String { PairingCodes.fingerprint(signingPublicKey: sig) }
@@ -47,6 +53,7 @@ public struct DesktopRecord: Codable, Hashable, Sendable, Identifiable {
         self.init(id: invite.id, name: invite.name, os: invite.os, kem: invite.kem.data, sig: invite.sig.data,
                   endpoints: invite.endpoints, relay: invite.relay, pairedAt: pairedAt)
         confirmed = false
+        announcedFeatures = PhoneFeature.supported // carried by the pair_confirm
     }
 
     public func peer() throws -> Peer {

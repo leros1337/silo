@@ -33,6 +33,28 @@ public struct RequestSummary: Hashable, Sendable {
     public var reportedProcessPath: String?
     public var forwarded: Bool
     public var expires: Int64
+    /// §4.1.1: the command this login runs, set only when it agrees with the
+    /// login being signed (user and host key).
+    public var action: ActionSummary?
+}
+
+/// A verified §4.1.1 action, ready to show.
+public struct ActionSummary: Hashable, Sendable {
+    public var name: String
+    /// `ssh` or `git`.
+    public var via: String
+    /// Shell-quoted, with hidden characters escaped (`ActionText.command`).
+    public var command: String
+    public var host: String
+    public var user: String
+    public var dir: String?
+    /// The local process chain that started it, e.g. "silo-agent ← claude ← zsh".
+    public var caller: String?
+
+    public init(name: String, via: String, command: String, host: String, user: String, dir: String? = nil, caller: String? = nil) {
+        self.name = name; self.via = via; self.command = command; self.host = host; self.user = user
+        self.dir = dir; self.caller = caller
+    }
 }
 
 extension RequestSummary {
@@ -109,6 +131,13 @@ public enum RequestDescriber {
                 s.detail = String(localized: "as \(ua.user) (host not identified)")
             }
             var warnings: [String] = []
+            if let a = ctx?.action {
+                if ActionText.wellFormed(a), a.user == ua.user, let fp = s.hostFingerprint, fp == a.hostKey {
+                    s.action = summary(a)
+                } else {
+                    warnings.append(mismatch(a.name))
+                }
+            }
             if let hk = ua.hostKey, let bound, hk != bound {
                 warnings.append(String(localized: "The host key in the request differs from the one the desktop reported."))
             }
@@ -121,7 +150,36 @@ public enum RequestDescriber {
             s.detail = String(localized: "\(req.data.data.count) bytes that are neither a Git signature nor an SSH login")
             s.warning = String(localized: "Only approve if you know exactly what this is.")
         }
+        // §4.1.1: an action is only ever shown on the SSH login it matches.
+        if s.action == nil {
+            var extra: String?
+            if let a = ctx?.action, s.warning?.contains(mismatch(a.name)) != true { extra = mismatch(a.name) }
+            if ctx?.actionUnreadable == true {
+                extra = String(localized: "The desktop sent a command description that can't be read. Treat this as a plain request.")
+            }
+            if let extra { s.warning = [s.warning, extra].compactMap { $0 }.joined(separator: " ") }
+        }
+        if let a = s.action {
+            s.title = String(localized: "Run \(a.name)")
+            if a.via == "git", let dir = a.dir {
+                s.detail = String(localized: "\(a.command) in \(ActionText.visible(dir)), via \(a.user)@\(a.host)")
+            } else {
+                s.detail = String(localized: "\(a.command) on \(a.host) as \(a.user)")
+            }
+        }
         return s
+    }
+
+    static func mismatch(_ name: String) -> String {
+        String(localized: "The desktop says this runs action “\(ActionText.visible(name))”, but that doesn't match the login being signed. Treat it as a plain login.")
+    }
+
+    static func summary(_ a: SignRequest.Action) -> ActionSummary {
+        var chain = a.caller?.chain ?? []
+        if chain.isEmpty, let n = a.caller?.name { chain = [n] }
+        return ActionSummary(name: a.name, via: a.via, command: ActionText.command(a.argv), host: ActionText.visible(a.host),
+                             user: ActionText.visible(a.user), dir: a.dir.map(ActionText.visible),
+                             caller: chain.isEmpty ? nil : chain.map(ActionText.visible).joined(separator: " ← "))
     }
 }
 
@@ -141,6 +199,7 @@ public enum NotificationText {
         if let r = s.reportedNameMismatch { lines.append(RequestSummary.reportsItselfAs(r)) }
         if let w = s.warning { lines.append(String(localized: "Warning: \(w)")) }
         lines.append(s.detail)
+        if let c = s.action?.caller { lines.append(String(localized: "Started by \(c)")) }
         return lines.joined(separator: "\n")
     }
 

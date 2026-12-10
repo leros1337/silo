@@ -69,9 +69,10 @@ struct ApprovalSheet: View {
                 let now = Int64(ctx.date.timeIntervalSince1970)
                 let expired = request.isExpired(now: now)
                 List {
+                    if let a = s.action { ActionSection(action: a, title: s.title) }
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(s.title).font(.title2.bold())
+                            if s.action == nil { Text(s.title).font(.title2.bold()) } else { Text("SSH login").font(.headline) }
                             Text(s.detail).font(.body)
                             if let fp = s.hostFingerprint, s.hostName == nil {
                                 Text(fp).font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -112,6 +113,7 @@ struct ApprovalSheet: View {
                     }
 
                     Section("Reported by desktop") {
+                        if let caller = s.action?.caller { LabeledContent("Started by", value: caller) }
                         if let proc = s.reportedProcess { LabeledContent("Process", value: proc) }
                         if let path = s.reportedProcessPath { LabeledContent("Path") { Text(path).font(.caption.monospaced()) } }
                         if s.forwarded { Label("Forwarded agent connection", systemImage: "arrow.triangle.branch").foregroundStyle(.orange) }
@@ -185,5 +187,38 @@ struct NewBadge: View {
             .background(.blue.opacity(0.15), in: .capsule)
             .foregroundStyle(.blue)
             .accessibilityIdentifier("new-badge")
+    }
+}
+
+/// §4.1.1: the command an approved login runs, already checked against the
+/// login (user and host key) by `RequestDescriber`.
+struct ActionSection: View {
+    let action: ActionSummary
+    let title: String
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.title2.bold())
+                Text(action.command)
+                    .font(.callout.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(.quaternary, in: .rect(cornerRadius: 8))
+                    .accessibilityLabel(Text("Command: \(action.command)"))
+            }
+            if action.via == "git", let dir = action.dir {
+                LabeledContent("Repository") { Text(dir).font(.caption.monospaced()) }
+                LabeledContent("Remote", value: "\(action.user)@\(action.host)")
+            } else {
+                LabeledContent("Server", value: action.host)
+                LabeledContent("User", value: action.user)
+            }
+        } header: {
+            Text("What will run")
+        } footer: {
+            Text("Silo checked that this login goes to this server as this user. The command is what silo-agent on your desktop runs with it.")
+        }
     }
 }
