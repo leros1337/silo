@@ -76,7 +76,7 @@ cat <<NOTES
 
 - macOS / Linux (Homebrew): \`brew install leros1337/tap/silo-agent\`
 - Windows: \`winget install leros1337.SiloAgent\`
-- Linux, existing install: \`silo-agent update\`
+- Existing install (any platform): \`silo-agent update\`
 
 ### Verify
 
