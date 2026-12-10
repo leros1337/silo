@@ -2,6 +2,7 @@ package update
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/ed25519"
@@ -111,4 +112,77 @@ func ExtractBinary(tgz []byte, name string, max int64) ([]byte, error) {
 		}
 		return b, nil
 	}
+}
+
+// ExtractZip returns the top-level regular files names from a .zip, each at
+// most max bytes. The whole archive is refused if any entry has an absolute
+// or parent-relative path (with / or \), appears twice, or if a wanted name
+// is missing or not a regular file.
+func ExtractZip(arc []byte, names []string, max int64) (map[string][]byte, error) {
+	zr, err := zip.NewReader(bytes.NewReader(arc), int64(len(arc)))
+	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
+		return nil, fmt.Errorf("update: archive: %w", err)
+	}
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
+	seen := map[string]bool{}
+	out := map[string][]byte{}
+	for _, f := range zr.File {
+		name, ok := zipEntryName(f.Name)
+		if !ok {
+			return nil, fmt.Errorf("update: archive entry %q has an unsafe path", f.Name)
+		}
+		if seen[strings.ToLower(name)] {
+			return nil, fmt.Errorf("update: archive lists %s twice", name)
+		}
+		seen[strings.ToLower(name)] = true
+		if !want[name] {
+			continue
+		}
+		if !f.Mode().IsRegular() {
+			return nil, fmt.Errorf("update: archive entry %s is not a regular file", name)
+		}
+		if f.UncompressedSize64 > uint64(max) {
+			return nil, fmt.Errorf("update: %s is %d bytes, over the %d limit", name, f.UncompressedSize64, max)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("update: archive: %w", err)
+		}
+		b, err := io.ReadAll(io.LimitReader(rc, max+1))
+		_ = rc.Close()
+		if err != nil {
+			return nil, fmt.Errorf("update: archive: %w", err)
+		}
+		if int64(len(b)) > max {
+			return nil, fmt.Errorf("update: %s is over the %d byte limit", name, max)
+		}
+		out[name] = b
+	}
+	for _, n := range names {
+		if _, ok := out[n]; !ok {
+			return nil, fmt.Errorf("update: archive has no %s", n)
+		}
+	}
+	return out, nil
+}
+
+// zipEntryName normalises an entry name ("./a", "a\\b" -> "a/b") and reports
+// whether it stays inside the extraction directory.
+func zipEntryName(raw string) (string, bool) {
+	n := strings.ReplaceAll(raw, `\`, "/")
+	if n == "" || strings.HasPrefix(n, "/") || (len(n) >= 2 && n[1] == ':') {
+		return "", false
+	}
+	for _, el := range strings.Split(n, "/") {
+		if el == ".." {
+			return "", false
+		}
+	}
+	for strings.HasPrefix(n, "./") {
+		n = n[2:]
+	}
+	return strings.TrimSuffix(n, "/"), n != ""
 }

@@ -5,15 +5,18 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/leros1337/silo/agent/internal/listener"
+	"github.com/leros1337/silo/agent/internal/procattr"
 	"github.com/leros1337/silo/agent/internal/userpath"
 )
 
@@ -158,4 +161,80 @@ func (h *winHooks) StartDetached(exe string, args []string) error {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// noConsoleSession is what WTSGetActiveConsoleSessionId returns while no
+// session is attached to the physical console.
+const noConsoleSession = 0xFFFFFFFF
+
+// SessionState compares this process's session with the active console
+// session. Outside it (Win32-OpenSSH runs in session 0), it reports whether
+// this user has an interactive session (active or disconnected) to start
+// the agent in.
+func (h *winHooks) SessionState() (inConsole, signedIn bool) {
+	console := windows.WTSGetActiveConsoleSessionId()
+	var mine uint32
+	if err := windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &mine); err != nil {
+		return true, true // cannot tell: start it as before
+	}
+	if console != noConsoleSession && mine == console {
+		return true, true
+	}
+	return false, userHasInteractiveSession()
+}
+
+var (
+	modwtsapi32                     = windows.NewLazySystemDLL("wtsapi32.dll")
+	procWTSQuerySessionInformationW = modwtsapi32.NewProc("WTSQuerySessionInformationW")
+)
+
+const (
+	wtsUserName   = 5
+	wtsDomainName = 7
+)
+
+// wtsString reads one WTS_INFO_CLASS string of a session.
+func wtsString(session uint32, class uint32) string {
+	var buf *uint16
+	var n uint32
+	r, _, _ := procWTSQuerySessionInformationW.Call(0 /* WTS_CURRENT_SERVER_HANDLE */, uintptr(session), uintptr(class),
+		uintptr(unsafe.Pointer(&buf)), uintptr(unsafe.Pointer(&n)))
+	if r == 0 || buf == nil {
+		return ""
+	}
+	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(buf)))
+	return windows.UTF16PtrToString(buf)
+}
+
+// userHasInteractiveSession reports whether the user running this process
+// is signed in to an interactive (non-zero, active or disconnected) session.
+func userHasInteractiveSession() bool {
+	me, err := user.Current()
+	if err != nil {
+		return false
+	}
+	var sessions *windows.WTS_SESSION_INFO
+	var count uint32
+	if err := windows.WTSEnumerateSessions(0, 0, 1, &sessions, &count); err != nil {
+		return false
+	}
+	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(sessions)))
+	for _, s := range unsafe.Slice(sessions, count) {
+		if s.SessionID == 0 || (s.State != windows.WTSActive && s.State != windows.WTSDisconnected) {
+			continue
+		}
+		name := wtsString(s.SessionID, wtsUserName)
+		if name == "" {
+			continue
+		}
+		if strings.EqualFold(wtsString(s.SessionID, wtsDomainName)+`\`+name, me.Username) {
+			return true
+		}
+	}
+	return false
+}
+
+// Schtasks runs schtasks.exe without a console window.
+func (h *winHooks) Schtasks(args ...string) ([]byte, error) {
+	return procattr.HideConsole(exec.Command("schtasks.exe", args...)).CombinedOutput()
 }

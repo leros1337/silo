@@ -226,7 +226,7 @@ func newFakeGitHub(t *testing.T, version string, bin []byte) *fakeGitHub {
 	}))
 	t.Cleanup(f.srv.Close)
 	v, _ := ParseVersion(version)
-	name := AssetName(v, runtime.GOOS, runtime.GOARCH)
+	name := AssetName(v, "linux", "amd64")
 	f.files[name] = tarGz(t, map[string][]byte{"silo-agent": bin, "LICENSE": []byte("MIT")}, nil)
 	f.resign()
 	rel := ghRelease{TagName: "agent/v" + version}
@@ -262,9 +262,9 @@ func TestFetchVerifiedBinary(t *testing.T) {
 	if err != nil || rel.Version.String() != "1.4.0" {
 		t.Fatalf("%+v %v", rel, err)
 	}
-	bin, err := c.Fetch(context.Background(), rel, runtime.GOOS, runtime.GOARCH)
-	if err != nil || string(bin) != "new binary" {
-		t.Fatalf("%q %v", bin, err)
+	bins, err := c.Fetch(context.Background(), rel, "linux", "amd64")
+	if err != nil || len(bins) != 1 || bins[0].Name != "silo-agent" || string(bins[0].Data) != "new binary" {
+		t.Fatalf("%+v %v", bins, err)
 	}
 	byTag, err := c.ByTag(context.Background(), "1.4.0")
 	if err != nil || byTag.Tag != "agent/v1.4.0" {
@@ -278,13 +278,13 @@ func TestFetchVerifiedBinary(t *testing.T) {
 func TestFetchRejectsTampering(t *testing.T) {
 	ctx := context.Background()
 	v, _ := ParseVersion("1.4.0")
-	name := AssetName(v, runtime.GOOS, runtime.GOARCH)
+	name := AssetName(v, "linux", "amd64")
 
 	t.Run("archive swapped, checksums untouched", func(t *testing.T) {
 		f := newFakeGitHub(t, "1.4.0", []byte("good"))
 		f.files[name] = tarGz(t, map[string][]byte{"silo-agent": []byte("evil")}, nil)
 		rel, _ := f.client().Latest(ctx, false)
-		if _, err := f.client().Fetch(ctx, rel, runtime.GOOS, runtime.GOARCH); err == nil || !strings.Contains(err.Error(), "checksum") {
+		if _, err := f.client().Fetch(ctx, rel, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "checksum") {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -295,7 +295,7 @@ func TestFetchRejectsTampering(t *testing.T) {
 		f.resign()
 		f.files["checksums.txt.sig"] = sig
 		rel, _ := f.client().Latest(ctx, false)
-		if _, err := f.client().Fetch(ctx, rel, runtime.GOOS, runtime.GOARCH); err == nil || !strings.Contains(err.Error(), "signature") {
+		if _, err := f.client().Fetch(ctx, rel, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "signature") {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -304,7 +304,7 @@ func TestFetchRejectsTampering(t *testing.T) {
 		_, f.priv, _ = ed25519.GenerateKey(rand.Reader)
 		f.resign()
 		rel, _ := f.client().Latest(ctx, false)
-		if _, err := f.client().Fetch(ctx, rel, runtime.GOOS, runtime.GOARCH); err == nil || !strings.Contains(err.Error(), "signature") {
+		if _, err := f.client().Fetch(ctx, rel, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "signature") {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -313,7 +313,7 @@ func TestFetchRejectsTampering(t *testing.T) {
 		c := f.client()
 		c.Keys = nil
 		rel, _ := c.Latest(ctx, false)
-		if _, err := c.Fetch(ctx, rel, runtime.GOOS, runtime.GOARCH); !errors.Is(err, ErrNoKeys) {
+		if _, err := c.Fetch(ctx, rel, "linux", "amd64"); !errors.Is(err, ErrNoKeys) {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -330,7 +330,7 @@ func TestFetchRejectsTampering(t *testing.T) {
 		for i := range rel.assets {
 			rel.assets[i].URL = strings.Replace(rel.assets[i].URL, "https://", "http://", 1)
 		}
-		if _, err := f.client().Fetch(ctx, rel, runtime.GOOS, runtime.GOARCH); err == nil || !strings.Contains(err.Error(), "https") {
+		if _, err := f.client().Fetch(ctx, rel, "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "https") {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -340,7 +340,7 @@ func TestFetchRejectsTampering(t *testing.T) {
 
 func TestReplaceExecutable(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("rename over a running .exe is not supported; the updater is Linux-only")
+		t.Skip("rename over an existing .exe fails on Windows; it uses ReplaceFiles")
 	}
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "silo-agent")

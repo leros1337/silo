@@ -8,9 +8,9 @@ and sent to the phone for approval. The wire protocol is `../proto/PROTOCOL.md`.
 
 | | install | update | uninstall |
 |---|---|---|---|
-| macOS, Linux (Homebrew) | `brew install leros1337/tap/silo-agent` | `brew upgrade silo-agent`, then `silo-agent service restart` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `brew uninstall silo-agent` |
-| Windows | zip from [Releases](https://github.com/leros1337/silo/releases/latest), extracted to a folder that stays put, then `.\silo-agent.exe path install` (soon: `winget install leros1337.SiloAgent`, under review) | `silo-agent service uninstall`, `winget upgrade leros1337.SiloAgent`, `silo-agent service install` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `winget uninstall leros1337.SiloAgent` (zip: `silo-agent path uninstall`, delete the folder) |
-| Linux (tarball) | extract `silo-agent` from the release into `~/.local/bin`, or anywhere and `./silo-agent path install` | `silo-agent update` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, `silo-agent path uninstall`, delete the binary |
+| macOS, Linux (Homebrew) | `brew install leros1337/tap/silo-agent` | `silo-agent update` (runs `brew upgrade leros1337/tap/silo-agent`, then restarts the agent) | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `brew uninstall silo-agent` |
+| Windows | zip from [Releases](https://github.com/leros1337/silo/releases/latest), extracted to a folder that stays put, then `.\silo-agent.exe path install` (soon: `winget install leros1337.SiloAgent`, under review) | `silo-agent update` (zip: replaces both `.exe` files; winget: runs `winget upgrade`) | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, then `winget uninstall leros1337.SiloAgent` (zip: `silo-agent path uninstall`, delete the folder) |
+| macOS, Linux (tarball) | extract `silo-agent` from the release into `~/.local/bin`, or anywhere and `./silo-agent path install` | `silo-agent update` | `silo-agent ssh-config uninstall`, `silo-agent service uninstall`, `silo-agent path uninstall`, delete the binary |
 
 Run `service uninstall` before removing the package: neither Homebrew
 formulae nor winget portable packages can run cleanup, so the LaunchAgent,
@@ -37,27 +37,53 @@ PATH without admin rights, so `silo-agent` works in any new terminal:
 Binaries installed by Homebrew, Nix or winget are already on PATH; `path
 install` says so and changes nothing.
 
-### `silo-agent update` (Linux)
+### `silo-agent update`
 
 ```sh
-silo-agent update --check      # any OS: installed vs latest release
-silo-agent update              # asks, downloads, verifies, replaces, restarts the systemd unit
+silo-agent update --check      # installed vs latest release; changes nothing
+silo-agent update              # asks, updates, restarts the login service
 silo-agent update --yes --version 1.2.3 [--force]   # pin a version; --force allows a downgrade
+silo-agent update --yes --no-restart                # leave the running agent alone
 ```
 
 It picks the newest `agent/v*` GitHub release (prereleases only with
-`--pre`), downloads `checksums.txt`, `checksums.txt.sig` and the archive for
-this architecture, and refuses to continue unless the signature verifies
-against an ed25519 key compiled into the running binary and the archive
-matches its checksum. The new binary is written next to the old one, must
-answer `version` with the expected version, and then atomically replaces it.
-If the systemd user unit from `service install` exists, it is restarted;
-otherwise restart `silo-agent start` yourself. It refuses to touch binaries
-owned by Homebrew or Nix, development builds (without `--force`), and needs
-write access to the binary's directory (`sudo silo-agent update` for
-`/usr/local/bin`; then run `silo-agent service restart` as your user). On
-macOS and Windows it points at `brew` / `winget`. Release provenance can also
-be checked by hand: see `RELEASING.md`.
+`--pre`), compares it with the installed version, asks (`--yes` skips the
+question; without a terminal it refuses unless `--yes` is given), and then
+updates according to how silo-agent was installed:
+
+- **Release archive (macOS, Linux):** downloads `checksums.txt`,
+  `checksums.txt.sig` and the archive for this architecture, and refuses to
+  continue unless the signature verifies against an ed25519 key compiled into
+  the running binary and the archive matches its checksum. The new binary is
+  written next to the old one, must answer `version` with the expected
+  version, and then atomically replaces it. It needs write access to the
+  binary's directory (`sudo silo-agent update` for `/usr/local/bin`; then run
+  `silo-agent restart` as your user). On macOS a Developer ID signed release
+  keeps its Keychain access; an ad-hoc signed one is asked again, as after a
+  `brew upgrade`.
+- **Release zip (Windows):** the same download and checks, then both
+  `silo-agent.exe` and `silo-agentw.exe` are replaced. A running `.exe` can be
+  renamed but not overwritten, so each old file becomes `<name>.old` and the
+  new one takes its place; if the second swap fails the first is rolled back.
+  The `.old` files are deleted at the next `update` or agent start, once
+  nothing runs them.
+- **Homebrew (macOS, Linux):** runs `brew upgrade leros1337/tap/silo-agent`
+  (`brew` from PATH, else `/opt/homebrew/bin` or `/usr/local/bin`), showing
+  its output. Homebrew carries stable releases only: `--pre` and `--version`
+  are refused.
+- **winget (Windows):** runs `winget upgrade --id leros1337.SiloAgent --exact`
+  (with `--yes`: also `--accept-source-agreements --accept-package-agreements
+  --disable-interactivity`; with `--version`: `--version X`). winget cannot
+  delete a running `.exe`, so both binaries are first moved to
+  `%LOCALAPPDATA%\silo\old` and put back if winget fails or installs nothing.
+  winget cannot downgrade.
+- **Nix:** refused; update through your Nix configuration.
+
+Afterwards the agent's login service from `service install` (LaunchAgent,
+Windows Run entry or systemd user unit) is restarted, unless `--no-restart`;
+without one, restart `silo-agent start` yourself. Development builds are only
+replaced with `--force`. Release provenance can also be checked by hand: see
+`RELEASING.md`.
 
 ## Use
 
@@ -409,8 +435,14 @@ Caveats per OS:
   this user, and only from a path that stays put (the winget package folder
   does). Task Manager › Startup apps (or Settings › Apps › Startup) can
   disable it without deleting it; `service status` and `install` report that,
-  and it must be re-enabled there. A running `silo-agentw.exe` locks its
-  folder, so stop the agent before `winget upgrade`. The built-in "OpenSSH
+  and it must be re-enabled there. A running `silo-agentw.exe` makes a plain
+  `winget upgrade` fail; `silo-agent update` moves it aside first, or stop
+  the agent before running winget yourself. Over SSH (Win32-OpenSSH runs
+  outside your desktop session and ends the processes it started at logout),
+  `service install`, `restart` and `update` start the agent in your desktop
+  session through a one-time scheduled task (`schtasks /IT`, deleted right
+  after); if you are not signed in on the PC they say so and leave a running
+  agent alone. The built-in "OpenSSH
   Authentication Agent" service owns `\\.\pipe\openssh-ssh-agent`; Silo uses its
   own pipe unless you set `pipe_name`, and `--set-env` points `SSH_AUTH_SOCK`
   at it (Windows' `ssh.exe` honours that variable).

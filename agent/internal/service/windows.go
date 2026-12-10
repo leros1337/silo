@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -25,12 +28,74 @@ type WinHooks interface {
 	StartupApproved(name string) (enabled, known bool)
 	StopAgent() error
 	StartDetached(exe string, args []string) error
+	// SessionState reports whether this process runs in the active console
+	// session, and whether this user is signed in interactively at all.
+	// Win32-OpenSSH runs sessions elsewhere (session 0), and processes it
+	// starts die when the SSH connection ends.
+	SessionState() (inConsole, signedIn bool)
+	// Schtasks runs schtasks.exe and returns its combined output.
+	Schtasks(args ...string) ([]byte, error)
 }
 
 // Windows manages HKCU\...\Run\SiloAgent (no admin rights needed).
 type Windows struct {
 	Spec  Spec
 	Hooks WinHooks
+	Sleep func(time.Duration) // default time.Sleep
+}
+
+func (w *Windows) sleep(d time.Duration) {
+	if w.Sleep != nil {
+		w.Sleep(d)
+		return
+	}
+	time.Sleep(d)
+}
+
+// ErrNotSignedIn means nobody (or not this user) is signed in on the PC, so
+// there is no desktop session for the agent to live in.
+var ErrNotSignedIn = errors.New("you are not signed in on this PC, so the agent has no desktop session to run in " +
+	"(one started from this SSH session would stop when it ends): sign in on the PC, where it starts at sign-in, " +
+	"or keep `silo-agent start` running")
+
+// maxTaskRun is the longest /TR command line schtasks accepts.
+const maxTaskRun = 261
+
+// startAgent starts the agent so that it outlives this process: detached when
+// this process is in the console session, otherwise in the user's desktop
+// session through a one-time scheduled task running the Run-key command line.
+func (w *Windows) startAgent(exe string) error {
+	inConsole, signedIn := w.Hooks.SessionState()
+	if inConsole {
+		return w.Hooks.StartDetached(exe, Args(w.Spec))
+	}
+	if !signedIn {
+		return ErrNotSignedIn
+	}
+	cmd := WindowsRunValue(exe, Args(w.Spec))
+	if v, ok, err := w.Hooks.GetRunValue(RunValueName); err == nil && ok && v != "" {
+		cmd = v
+	}
+	if len(cmd) > maxTaskRun {
+		return fmt.Errorf("service: cannot start the agent in your desktop session: its command line is %d characters, over the %d schtasks accepts; sign in on the PC or run `silo-agent start` there", len(cmd), maxTaskRun)
+	}
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	name := "SiloAgentStart-" + hex.EncodeToString(b[:])
+	if out, err := w.Hooks.Schtasks("/Create", "/TN", name, "/TR", cmd, "/SC", "ONCE", "/ST", "23:59", "/IT", "/F"); err != nil {
+		return cmdError("schtasks /Create", out, err)
+	}
+	defer func() { _, _ = w.Hooks.Schtasks("/Delete", "/TN", name, "/F") }()
+	if out, err := w.Hooks.Schtasks("/Run", "/TN", name); err != nil {
+		return cmdError("schtasks /Run", out, err)
+	}
+	for i := 0; i < 50 && !w.Hooks.AgentRunning(); i++ {
+		w.sleep(200 * time.Millisecond)
+	}
+	if !w.Hooks.AgentRunning() {
+		return fmt.Errorf("service: started the agent in your desktop session, but it does not answer on %s; see %s", w.Spec.Pipe, w.Spec.LogFile)
+	}
+	return nil
 }
 
 // runExe picks silo-agentw.exe (GUI subsystem, no console) next to the
@@ -81,7 +146,10 @@ func (w *Windows) Install(ctx context.Context, out io.Writer) error {
 		fmt.Fprintf(out, "The agent is already running on %s\n", w.Spec.Pipe)
 		return nil
 	}
-	if err := w.Hooks.StartDetached(exe, Args(w.Spec)); err != nil {
+	if err := w.startAgent(exe); errors.Is(err, ErrNotSignedIn) {
+		fmt.Fprintf(out, "Not started now: you are not signed in on this PC. It starts when you sign in (or keep `silo-agent start` running)\n")
+		return nil
+	} else if err != nil {
 		return fmt.Errorf("service: starting the agent: %w", err)
 	}
 	fmt.Fprintf(out, "Started the agent in the background\n")
@@ -110,16 +178,20 @@ func (w *Windows) Uninstall(_ context.Context, out io.Writer) error {
 }
 
 func (w *Windows) Restart(_ context.Context, out io.Writer) error {
+	// Nothing could start a new agent: keep the running one.
+	if inConsole, signedIn := w.Hooks.SessionState(); !inConsole && !signedIn {
+		return ErrNotSignedIn
+	}
 	if w.Hooks.AgentRunning() {
 		if err := w.Hooks.StopAgent(); err != nil {
 			return fmt.Errorf("service: stopping the agent: %w", err)
 		}
 		for i := 0; i < 50 && w.Hooks.AgentRunning(); i++ {
-			time.Sleep(100 * time.Millisecond)
+			w.sleep(100 * time.Millisecond)
 		}
 	}
 	exe, _ := w.runExe()
-	if err := w.Hooks.StartDetached(exe, Args(w.Spec)); err != nil {
+	if err := w.startAgent(exe); err != nil {
 		return fmt.Errorf("service: starting the agent: %w", err)
 	}
 	fmt.Fprintf(out, "Restarted the agent\n")
