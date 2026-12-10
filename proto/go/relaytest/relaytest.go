@@ -123,6 +123,7 @@ type Limits struct {
 	StashPerDesktop      int
 	WSPerDesktop         int
 	ClaimsPerPhone       int
+	StatusPerDevice      int
 	RegistrationsPerIP   int
 	UnauthenticatedPerIP int
 }
@@ -168,6 +169,7 @@ func Run(t *testing.T, target Target) {
 	t.Run("private", s.testPrivate)
 	t.Run("websocket", s.testWebSocket)
 	t.Run("stash", s.testStash)
+	t.Run("status", s.testStatus)
 	t.Run("ratelimits", s.testRateLimits)
 }
 
