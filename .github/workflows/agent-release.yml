@@ -145,7 +145,9 @@ jobs:
           - { goos: windows, goarch: arm64, runner: ubuntu-24.04, native: false }
           # cgo (Keychain via Security.framework) needs the macOS SDK
           - { goos: darwin, goarch: arm64, runner: macos-15, native: true }
-          - { goos: darwin, goarch: amd64, runner: macos-15, native: false }
+          # Native on Intel: a second macos-15 (arm64) job sometimes never gets
+          # a runner and is cancelled after 15 minutes.
+          - { goos: darwin, goarch: amd64, runner: macos-15-intel, native: true }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
