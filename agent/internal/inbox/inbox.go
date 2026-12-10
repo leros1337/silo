@@ -13,6 +13,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -376,7 +377,7 @@ func (h *Handler) process(env *proto.Envelope, out *procOut) (int, error) {
 		if err := json.Unmarshal(pt, &u); err != nil {
 			return reject(http.StatusBadRequest, errBadPayload)
 		}
-		next, code, err := h.phoneRecord(env.From, u.Phone, u.Keys, u.Grant)
+		next, code, err := h.phoneRecord(env.From, u.Phone, u.Keys, u.Grant, u.Features)
 		if err != nil {
 			return code, err
 		}
@@ -454,7 +455,7 @@ func (h *Handler) pairConfirm(env *proto.Envelope, out *procOut) (int, error) {
 	if !h.Replay.Check(env.From, string(env.Kind), env.ID) {
 		return reject(http.StatusConflict, errReplay)
 	}
-	rec, code, err := h.phoneRecord(env.From, pc.Phone, pc.Keys, pc.Grant)
+	rec, code, err := h.phoneRecord(env.From, pc.Phone, pc.Keys, pc.Grant, pc.Features)
 	if err != nil {
 		return code, err
 	}
@@ -476,7 +477,7 @@ func (h *Handler) pairConfirm(env *proto.Envelope, out *procOut) (int, error) {
 
 // phoneRecord validates a phone description from pair_confirm / phone_update
 // (including its optional push grant) and converts it to a store record.
-func (h *Handler) phoneRecord(from string, info msg.PhoneInfo, keys []msg.KeyInfo, grant *msg.Grant) (store.Phone, int, error) {
+func (h *Handler) phoneRecord(from string, info msg.PhoneInfo, keys []msg.KeyInfo, grant *msg.Grant, features []string) (store.Phone, int, error) {
 	peer, err := proto.NewPeer(info.KEM, info.Sig)
 	if err != nil {
 		code, err := reject(http.StatusBadRequest, fmt.Errorf("%w: %v", errBadPayload, err))
@@ -495,7 +496,7 @@ func (h *Handler) phoneRecord(from string, info msg.PhoneInfo, keys []msg.KeyInf
 		}
 	}
 	rec := store.Phone{ID: info.ID, Name: info.Name, KEM: info.KEM, Sig: info.Sig, Grant: grant,
-		Keys: make([]store.Key, 0, len(keys))}
+		Keys: make([]store.Key, 0, len(keys)), Features: knownFeatures(features)}
 	for _, k := range keys {
 		if _, err := sshwire.ValidateKeyBlob(k.Blob); err != nil {
 			code, err := reject(http.StatusBadRequest, fmt.Errorf("%w: key %q: %v", errBadPayload, k.Name, err))
@@ -516,4 +517,16 @@ func (h *Handler) phoneRecord(from string, info msg.PhoneInfo, keys []msg.KeyInf
 		rec.Keys = append(rec.Keys, store.Key{Name: k.Name, Blob: k.Blob, Policy: k.Policy, Storage: storage})
 	}
 	return rec, 0, nil
+}
+
+// knownFeatures keeps the features this desktop understands (unknown ones
+// are dropped, not stored).
+func knownFeatures(fs []string) []string {
+	var out []string
+	for _, f := range fs {
+		if f == msg.FeatureAction && !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	return out
 }

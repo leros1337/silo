@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/leros1337/silo/agent/internal/actions"
 	"github.com/leros1337/silo/agent/internal/broker"
 	"github.com/leros1337/silo/agent/internal/config"
 	"github.com/leros1337/silo/agent/internal/inbox"
@@ -260,7 +261,16 @@ func New(o Options) (*Daemon, error) {
 			}
 		},
 	}
-	d.agent = &sshagent.Server{Keys: st, Signer: d.broker, Desktop: o.Config.Name, Log: log.With("component", "agent")}
+	runner := &actions.Runner{Keys: st, Signer: d.broker, Desktop: o.Config.Name, Log: log.With("component", "actions")}
+	if exe, err := os.Executable(); err == nil {
+		runner.SSHPipe = exe // git runs ssh through silo-agent ssh-pipe on Windows
+	}
+	actionStore := &actions.Store{Path: paths.Actions()}
+	d.agent = &sshagent.Server{Keys: st, Signer: d.broker, Desktop: o.Config.Name, Log: log.With("component", "agent"),
+		RunAction: func(ctx context.Context, name string, caller *msg.Process) []byte {
+			raw, _ := json.Marshal(runner.RunNamed(ctx, actionStore, name, caller))
+			return raw
+		}}
 
 	listen := o.Listen
 	if listen == nil {

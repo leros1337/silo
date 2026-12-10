@@ -367,3 +367,36 @@ func TestSoftwareKeyComment(t *testing.T) {
 		t.Fatalf("%+v %v", keys, err)
 	}
 }
+
+func TestRunActionExtension(t *testing.T) {
+	h := newHarness(t)
+	// No RunAction: the extension is unsupported.
+	if _, err := h.client.Extension(ExtRunAction, ssh.Marshal(struct{ Name string }{"x"})); !errors.Is(err, agent.ErrExtensionUnsupported) {
+		t.Fatalf("err = %v", err)
+	}
+
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	var gotName string
+	var gotCaller *msg.Process
+	srv := &Server{Keys: fakeKeys{}, Signer: &fakeSigner{key: k},
+		PeerInfo: func(net.Conn) *msg.Process {
+			return &msg.Process{PID: 7, Name: "silo-agent", Chain: []string{"silo-agent", "claude"}}
+		},
+		RunAction: func(_ context.Context, name string, caller *msg.Process) []byte {
+			gotName, gotCaller = name, caller
+			return []byte(`{"exit":0}`)
+		}}
+	a, b := net.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { srv.ServeConn(ctx, b); close(done) }()
+	t.Cleanup(func() { cancel(); a.Close(); <-done })
+
+	res, err := RunAction(a, "prod-pull")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(res) != `{"exit":0}` || gotName != "prod-pull" || gotCaller == nil || gotCaller.Chain[1] != "claude" {
+		t.Fatalf("res %s name %q caller %+v", res, gotName, gotCaller)
+	}
+}

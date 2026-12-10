@@ -44,13 +44,19 @@ type Phone struct {
 	Grant    *msg.Grant `json:"grant,omitempty"`
 	Keys     []Key      `json:"keys"`
 	PairedAt time.Time  `json:"paired_at"`
+	// Features are the optional protocol features the phone announced.
+	Features []string `json:"features,omitempty"`
 }
+
+// Supports reports whether the phone announced feature f (e.g. msg.FeatureAction).
+func (p Phone) Supports(f string) bool { return msg.HasFeature(p.Features, f) }
 
 // Peer returns the phone's public transport keys.
 func (p Phone) Peer() (*proto.Peer, error) { return proto.NewPeer(p.KEM, p.Sig) }
 
 func (p Phone) clone() Phone {
 	p.Keys = slices.Clone(p.Keys)
+	p.Features = slices.Clone(p.Features)
 	if p.Grant != nil {
 		g := *p.Grant
 		g.Sig = slices.Clone(g.Sig)

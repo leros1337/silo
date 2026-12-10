@@ -28,6 +28,11 @@ import (
 var ErrNotSupported = errors.New("silo: operation not supported (keys live on the phone)")
 
 const (
+	// ExtRunAction asks the agent to run a named action (`silo-agent action
+	// run`, PROTOCOL.md §4.1.1). Request: string name. Reply: SSH_AGENT_SUCCESS
+	// followed by the JSON result.
+	ExtRunAction   = "silo-run@neechan.pro"
+	agentSuccess   = 6
 	extSessionBind = "session-bind@openssh.com"
 	maxBinds       = 16 // same limit as OpenSSH's ssh-agent
 )
@@ -50,6 +55,9 @@ type Server struct {
 	Log     *slog.Logger
 	// PeerInfo identifies the client process (default peer.FromConn).
 	PeerInfo func(net.Conn) *msg.Process
+	// RunAction runs a named action for ExtRunAction and returns its JSON
+	// result; nil disables the extension (as on an action's own socket).
+	RunAction func(ctx context.Context, name string, caller *msg.Process) []byte
 }
 
 func (s *Server) log() *slog.Logger {
@@ -183,6 +191,13 @@ func (a *connAgent) bindFor(data []byte) *msg.SessionBind {
 }
 
 func (a *connAgent) Extension(extensionType string, contents []byte) ([]byte, error) {
+	if extensionType == ExtRunAction && a.s.RunAction != nil {
+		var req struct{ Name string }
+		if err := ssh.Unmarshal(contents, &req); err != nil {
+			return nil, fmt.Errorf("silo: run action: %w", err)
+		}
+		return append([]byte{agentSuccess}, a.s.RunAction(a.ctx, req.Name, a.proc)...), nil
+	}
 	if extensionType != extSessionBind {
 		return nil, agent.ErrExtensionUnsupported
 	}
@@ -229,4 +244,20 @@ func keyComment(k store.Key, phone string) string {
 		return fmt.Sprintf("%s (silo: %s, software key)", k.Name, phone)
 	}
 	return fmt.Sprintf("%s (silo: %s)", k.Name, phone)
+}
+
+// RunAction asks the agent on c to run the named action and returns its JSON
+// result. It blocks until the action has finished.
+func RunAction(c net.Conn, name string) ([]byte, error) {
+	res, err := agent.NewClient(c).Extension(ExtRunAction, ssh.Marshal(struct{ Name string }{name}))
+	if err != nil {
+		if errors.Is(err, agent.ErrExtensionUnsupported) {
+			return nil, errors.New("silo: the running agent does not support actions (restart it after updating)")
+		}
+		return nil, err
+	}
+	if len(res) == 0 || res[0] != agentSuccess {
+		return nil, errors.New("silo: unexpected reply to the action request")
+	}
+	return res[1:], nil
 }
