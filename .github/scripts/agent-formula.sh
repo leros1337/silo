@@ -47,6 +47,8 @@ class SiloAgent < Formula
 
   def install
     bin.install "silo-agent"
+    # Desktop notifications: silo-agent finds the helper in ../libexec.
+    libexec.install "SiloAgent.app" if OS.mac?
   end
 
   def caveats
