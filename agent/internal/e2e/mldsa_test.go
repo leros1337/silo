@@ -28,6 +28,7 @@ import (
 type relayed struct {
 	*env
 	fr      *fakerelay.Relay
+	srv     *httptest.Server
 	url     string
 	revokes int // pair_revoke pushes the phone received
 
@@ -37,6 +38,8 @@ type relayed struct {
 	fetchedAt       []string
 	noticeEndpoints [][]string // where each fetched envelope came from
 	movesDone       chan error // one per relay_update the phone finished (§4.6)
+	relayOnly       bool       // the phone answers through the relays only
+	answeredVia     []string   // where each answer was delivered
 }
 
 func startRelayed(t *testing.T, mods ...func(*config.Config)) *relayed {
@@ -52,9 +55,19 @@ func startRelayedWith(t *testing.T, o fakerelay.Options, mods ...func(*config.Co
 			return
 		}
 		d := r.phone.Desktop(from)
-		if _, code, err := testphone.Deliver(context.Background(), req.Reply.Endpoints, d.Relay, d.ID, req.Reply.Relay, resp); err != nil || code != http.StatusAccepted {
+		eps := req.Reply.Endpoints
+		r.mu.Lock()
+		if r.relayOnly {
+			eps = nil // answer through the relays, not the inbox
+		}
+		r.mu.Unlock()
+		via, code, err := testphone.DeliverVia(context.Background(), eps, d.RelayList(), d.ID, req.Reply.Relay, resp)
+		if err != nil || code != http.StatusAccepted {
 			t.Errorf("deliver: %d %v", code, err)
 		}
+		r.mu.Lock()
+		r.answeredVia = append(r.answeredVia, via)
+		r.mu.Unlock()
 	}
 	r.fr.OnPush = func(_, _ string, envl *proto.Envelope) error {
 		if envl.Kind == proto.KindPairAck {
@@ -118,7 +131,7 @@ func startRelayedWith(t *testing.T, o fakerelay.Options, mods ...func(*config.Co
 		return nil
 	}
 	srv := httptest.NewServer(r.fr)
-	r.url = srv.URL
+	r.srv, r.url = srv, srv.URL
 	t.Cleanup(srv.Close)
 	r.env = start(t, 10*time.Second, nil, srv.URL, mods...)
 	if err := r.phone.Register(context.Background(), srv.URL); err != nil {

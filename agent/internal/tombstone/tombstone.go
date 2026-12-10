@@ -28,14 +28,17 @@ const MaxAge = 7 * 24 * time.Hour
 
 // Tombstone is what is left of an unpaired phone: enough to tell it.
 type Tombstone struct {
-	PhoneID   string     `json:"phone_id"`
-	Name      string     `json:"name"`
-	KEM       proto.B64  `json:"kem"`
-	Sig       proto.B64  `json:"sig"`
-	Grant     *msg.Grant `json:"grant,omitempty"`
-	Created   time.Time  `json:"created"`
-	Attempts  int        `json:"attempts,omitempty"`
-	LastError string     `json:"last_error,omitempty"`
+	PhoneID string     `json:"phone_id"`
+	Name    string     `json:"name"`
+	KEM     proto.B64  `json:"kem"`
+	Sig     proto.B64  `json:"sig"`
+	Grant   *msg.Grant `json:"grant,omitempty"`
+	// Relays is the desktop's relay list when the phone was unpaired
+	// (§6.8). Absent in tombstones from before v1.2: the current relays.
+	Relays    []string  `json:"relays,omitempty"`
+	Created   time.Time `json:"created"`
+	Attempts  int       `json:"attempts,omitempty"`
+	LastError string    `json:"last_error,omitempty"`
 }
 
 type file struct {
@@ -118,8 +121,9 @@ func (s *Store) Remove(phoneID string) error {
 	return s.write(slices.DeleteFunc(ts, func(x Tombstone) bool { return x.PhoneID == phoneID }))
 }
 
-// PushFunc wakes a phone through the relay (inline envelope).
-type PushFunc func(ctx context.Context, p store.Phone, env *proto.Envelope) error
+// PushFunc wakes a phone through relays (in order, with failover, §6.8) with
+// an inline envelope. nil relays means the desktop's current ones.
+type PushFunc func(ctx context.Context, relays []string, p store.Phone, env *proto.Envelope) error
 
 // Seal builds a fresh pair_revoke envelope for the tombstoned phone.
 func Seal(id *proto.Identity, t Tombstone, now time.Time) (*proto.Envelope, error) {
@@ -132,10 +136,10 @@ func Seal(id *proto.Identity, t Tombstone, now time.Time) (*proto.Envelope, erro
 }
 
 // Final reports relay answers meaning the phone or grant is already gone,
-// so there is nobody left to tell (404 / 403 / 410).
-func Final(err error) bool {
-	return errors.Is(err, relay.ErrNotRegistered) || errors.Is(err, relay.ErrGrantRejected) || errors.Is(err, relay.ErrTokenInvalid)
-}
+// so there is nobody left to tell (404 / 403 / 410)
+// at every relay it was pushed through (§6.8); if any relay failed
+// transiently, it is retried.
+func Final(err error) bool { return relay.AllFinal(err, relay.Gone) }
 
 // deliver pushes one freshly sealed pair_revoke. done means "stop trying".
 func deliver(ctx context.Context, id *proto.Identity, t Tombstone, push PushFunc, now time.Time) (done bool, final bool, err error) {
@@ -143,7 +147,7 @@ func deliver(ctx context.Context, id *proto.Identity, t Tombstone, push PushFunc
 	if err != nil {
 		return true, true, err // unusable keys: nothing can ever be delivered
 	}
-	err = push(ctx, store.Phone{ID: t.PhoneID, Name: t.Name, KEM: t.KEM, Sig: t.Sig, Grant: t.Grant}, env)
+	err = push(ctx, t.Relays, store.Phone{ID: t.PhoneID, Name: t.Name, KEM: t.KEM, Sig: t.Sig, Grant: t.Grant}, env)
 	switch {
 	case err == nil:
 		return true, false, nil
@@ -163,9 +167,10 @@ const (
 	NoGrant        Result = "no_grant"        // no push path; the phone finds out on its next contact
 )
 
-// Unpair forgets phoneID now and tells it with pair_revoke if a grant is
-// held, keeping a tombstone when delivery has to be retried.
-func Unpair(ctx context.Context, id *proto.Identity, st *store.Store, tombs *Store, phoneID string, push PushFunc, now time.Time) (Result, error) {
+// Unpair forgets phoneID now and tells it with pair_revoke through relays
+// (the desktop's list now) if a grant is held, keeping a tombstone when
+// delivery has to be retried.
+func Unpair(ctx context.Context, id *proto.Identity, st *store.Store, tombs *Store, phoneID string, relays []string, push PushFunc, now time.Time) (Result, error) {
 	p, ok := st.Get(phoneID)
 	if !ok {
 		return "", fmt.Errorf("no paired phone %q", phoneID)
@@ -176,7 +181,8 @@ func Unpair(ctx context.Context, id *proto.Identity, st *store.Store, tombs *Sto
 	if p.Grant == nil {
 		return NoGrant, nil
 	}
-	t := Tombstone{PhoneID: p.ID, Name: p.Name, KEM: p.KEM, Sig: p.Sig, Grant: p.Grant, Created: now.UTC()}
+	t := Tombstone{PhoneID: p.ID, Name: p.Name, KEM: p.KEM, Sig: p.Sig, Grant: p.Grant,
+		Relays: slices.Clone(relays), Created: now.UTC()}
 	done, final, err := deliver(ctx, id, t, push, now)
 	switch {
 	case done && final:

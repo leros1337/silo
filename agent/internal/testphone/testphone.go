@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -99,12 +100,26 @@ type Desktop struct {
 	Peer      *proto.Peer
 	Endpoints []string
 	Relay     string
+	// Relays is the whole relay list from a relay_update (§6.8), primary
+	// first; nil means [Relay]. Use RelayList.
+	Relays []string
 	// Confirmed is set once the desktop confirmed the pairing (HTTP 200 or
 	// pair_ack "paired"); sign requests from unconfirmed desktops are dropped.
 	Confirmed bool
 	secret    []byte // QR secret, for the SAS while pairing
 	// relayUpdatedAt is the ts of the last applied relay_update (§4.6).
 	relayUpdatedAt int64
+}
+
+// RelayList is the desktop's relays, primary first (§6.8).
+func (d *Desktop) RelayList() []string {
+	if d.Relays != nil {
+		return append([]string(nil), d.Relays...)
+	}
+	if d.Relay == "" {
+		return nil
+	}
+	return []string{d.Relay}
 }
 
 // Phone is a simulated phone.
@@ -249,6 +264,19 @@ func (p *Phone) KeyInfos() []msg.KeyInfo {
 	return out
 }
 
+// SetFeatures changes the announced features while the phone is in use.
+func (p *Phone) SetFeatures(fs ...string) {
+	p.mu.Lock()
+	p.Features = fs
+	p.mu.Unlock()
+}
+
+func (p *Phone) features() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.Features)
+}
+
 // Desktop returns a paired desktop or nil.
 func (p *Phone) Desktop(id string) *Desktop {
 	p.mu.Lock()
@@ -287,7 +315,7 @@ func (p *Phone) PairConfirm(pl msg.PairPayload) (*proto.Envelope, error) {
 	if err != nil {
 		return nil, err
 	}
-	pt, err := json.Marshal(msg.PairConfirm{Secret: pl.Secret, Phone: p.Info(), Keys: p.KeyInfos(), Grant: g, Features: p.Features})
+	pt, err := json.Marshal(msg.PairConfirm{Secret: pl.Secret, Phone: p.Info(), Keys: p.KeyInfos(), Grant: g, Features: p.features()})
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +343,7 @@ func (p *Phone) PhoneUpdate(desktopID string) (*proto.Envelope, error) {
 	if err != nil {
 		return nil, err
 	}
-	pt, err := json.Marshal(msg.PhoneUpdate{Phone: p.Info(), Keys: p.KeyInfos(), Grant: g, Features: p.Features})
+	pt, err := json.Marshal(msg.PhoneUpdate{Phone: p.Info(), Keys: p.KeyInfos(), Grant: g, Features: p.features()})
 	if err != nil {
 		return nil, err
 	}
@@ -449,6 +477,16 @@ func RelayURL(relay, desktopID string) string {
 // transport error or a 5xx moves on to the next endpoint / the relay
 // (PROTOCOL.md §6.2). It returns where the answer came from and its status.
 func Deliver(ctx context.Context, endpoints []string, relay, desktopID string, useRelay bool, env *proto.Envelope) (string, int, error) {
+	var relays []string
+	if relay != "" {
+		relays = []string{relay}
+	}
+	return DeliverVia(ctx, endpoints, relays, desktopID, useRelay, env)
+}
+
+// DeliverVia is Deliver with the desktop's relay list (§6.8): after the
+// endpoints, each relay in order.
+func DeliverVia(ctx context.Context, endpoints, relays []string, desktopID string, useRelay bool, env *proto.Envelope) (string, int, error) {
 	timeout := 5 * time.Second
 	if env.Kind == proto.KindPairConfirm {
 		timeout = 130 * time.Second // the desktop holds pair_confirm for the human decision (§5)
@@ -472,10 +510,12 @@ func Deliver(ctx context.Context, endpoints []string, relay, desktopID string, u
 			return lastVia, lastCode, nil
 		}
 	}
-	if useRelay && relay != "" {
-		u := RelayURL(relay, desktopID)
-		if try(&http.Client{Timeout: 10 * time.Second}, u, u) {
-			return lastVia, lastCode, nil
+	if useRelay {
+		for _, relay := range relays {
+			u := RelayURL(relay, desktopID)
+			if try(&http.Client{Timeout: 10 * time.Second}, u, u) {
+				return lastVia, lastCode, nil
+			}
 		}
 	}
 	if lastCode != 0 {

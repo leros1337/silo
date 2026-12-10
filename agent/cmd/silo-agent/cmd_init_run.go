@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,18 +40,29 @@ func cmdInit(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	e.warnRelays(cfg)
 	prevRelay := cfg.RelayURL
 	switch {
 	case *relayURL == "off":
-		cfg.RelayURL = ""
+		if len(cfg.BackupRelays) > 0 {
+			e.printf("Also dropping the backup relays: %s\n", strings.Join(cfg.BackupRelays, ", "))
+		}
+		cfg.SetRelays(nil)
 	case *relayURL == "" && fresh:
 		cfg.RelayURL = config.DefaultRelayURL
 	case *relayURL != "":
-		u, err := url.Parse(*relayURL)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		if !config.ValidRelayURL(*relayURL) {
 			return usageError{fmt.Sprintf("invalid --relay URL %q", *relayURL)}
 		}
+		// --relay sets the primary (§6.8); a backup equal to it is dropped.
 		cfg.RelayURL = *relayURL
+		cfg.BackupRelays = slices.DeleteFunc(cfg.BackupRelays, func(b string) bool { return config.SameRelay(b, *relayURL) })
+		if len(cfg.BackupRelays) == 0 {
+			cfg.BackupRelays = nil
+		}
+	}
+	if err := config.ValidateRelays(cfg.Relays()); err != nil {
+		return usageError{fmt.Sprintf("--relay: %v", err)}
 	}
 	set := func(dst *string, v string) {
 		if v != "" {

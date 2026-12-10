@@ -158,3 +158,116 @@ func TestIdentityStoreDefaultAndDefaultDir(t *testing.T) {
 		t.Fatalf("DefaultDir must ignore SILO_HOME: %q %v", d, err)
 	}
 }
+
+func TestRelaysListPrimaryFirst(t *testing.T) {
+	c := Config{RelayURL: "https://a.example", BackupRelays: []string{"https://b.example", "https://c.example:8443"}}
+	got := c.Relays()
+	want := []string{"https://a.example", "https://b.example", "https://c.example:8443"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("Relays() = %v", got)
+	}
+	if l := (Config{}).Relays(); len(l) != 0 {
+		t.Fatalf("no relay: %v", l)
+	}
+	c.SetRelays([]string{"https://x.example"})
+	if c.RelayURL != "https://x.example" || c.BackupRelays != nil {
+		t.Fatalf("SetRelays one: %+v", c)
+	}
+	c.SetRelays(nil)
+	if c.RelayURL != "" || c.BackupRelays != nil {
+		t.Fatalf("SetRelays none: %+v", c)
+	}
+}
+
+func TestValidateRelays(t *testing.T) {
+	ok := [][]string{
+		nil,
+		{"https://a.example"},
+		{"http://127.0.0.1:8787"}, // a single development relay may be plain http
+		{"https://a.example", "https://b.example", "https://c.example"},
+		{"https://xn--bcher-kva.example"},
+	}
+	for _, l := range ok {
+		if err := ValidateRelays(l); err != nil {
+			t.Errorf("%v: %v", l, err)
+		}
+	}
+	bad := map[string][]string{
+		"too many":       {"https://a.example", "https://b.example", "https://c.example", "https://d.example"},
+		"duplicate":      {"https://a.example", "https://b.example", "https://A.example:0443/"},
+		"scheme":         {"https://a.example", "ftp://b.example"},
+		"no host":        {"https://"},
+		"empty":          {""},
+		"http backup":    {"https://a.example", "http://127.0.0.1:8787"}, // phones reject the whole relay_update
+		"http primary":   {"http://127.0.0.1:8787", "https://b.example"},
+		"non-ASCII host": {"https://bücher.example"},
+	}
+	for name, l := range bad {
+		if err := ValidateRelays(l); err == nil {
+			t.Errorf("%s: accepted %v", name, l)
+		}
+	}
+	if err := ValidateRelays([]string{"https://a.example", "http://b.example"}); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("the error should say backups need https: %v", err)
+	}
+}
+
+// Load never fails on the relays (a hand-edited relay_url that v1.1
+// tolerated must not lock the user out of `relay set`); bad backups are
+// left out of the list and reported.
+func TestLoadToleratesBadRelays(t *testing.T) {
+	dir := t.TempDir()
+	write := func(s string) {
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"port":7465,"relay_url":"https://a.example"}`)
+	if c, err := Load(dir); err != nil || len(c.Relays()) != 1 || len(c.RelayWarnings) != 0 {
+		t.Fatalf("v1 config: %+v %v %v", c.Relays(), c.RelayWarnings, err)
+	}
+	write(`{"port":7465,"relay_url":"relay.example.com"}`)
+	if c, err := Load(dir); err != nil || c.RelayURL != "relay.example.com" {
+		t.Fatalf("hand-edited primary: %v", err)
+	}
+	write(`{"port":7465,"relay_url":"https://a.example","backup_relays":["https://a.example/","http://b.example","https://c.example","https://d.example","https://e.example"]}`)
+	c, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.Relays(), " "); got != "https://a.example https://c.example https://d.example" {
+		t.Fatalf("relays %q", got)
+	}
+	if len(c.RelayWarnings) != 3 { // duplicate, http, one too many
+		t.Fatalf("warnings %q", c.RelayWarnings)
+	}
+	write(`{"port":7465,"backup_relays":["https://b.example"]}`)
+	if c, err := Load(dir); err != nil || len(c.Relays()) != 0 || len(c.RelayWarnings) != 1 {
+		t.Fatalf("backups without a primary: %v %v %v", c.Relays(), c.RelayWarnings, err)
+	}
+	write(`{"port":7465,"relay_url":"http://127.0.0.1:8787","backup_relays":["https://b.example"]}`)
+	if c, err := Load(dir); err != nil || len(c.Relays()) != 1 || len(c.RelayWarnings) != 1 {
+		t.Fatalf("http primary with backups: %v %v %v", c.Relays(), c.RelayWarnings, err)
+	}
+}
+
+func TestSaveOmitsEmptyBackups(t *testing.T) {
+	dir := t.TempDir()
+	c := Defaults()
+	c.RelayURL = "https://a.example"
+	if err := Save(dir, c); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "config.json"))
+	if strings.Contains(string(raw), "backup_relays") {
+		t.Fatalf("v1 shape must not grow backup_relays: %s", raw)
+	}
+	c.BackupRelays = []string{"https://b.example"}
+	_ = Save(dir, c)
+	raw, _ = os.ReadFile(filepath.Join(dir, "config.json"))
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	if b, _ := m["backup_relays"].([]any); len(b) != 1 {
+		t.Fatalf("%s", raw)
+	}
+}

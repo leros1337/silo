@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -388,16 +390,34 @@ func TestPhoneUpdate(t *testing.T) {
 	if p.Supports(msg.FeatureAction) {
 		t.Fatal("phone announced no features")
 	}
-	// §4.1.1: a phone that shows actions says so; unknown features are dropped.
-	f.phone.Features = []string{msg.FeatureAction, "teleport"}
+	// §4.1.1: a phone that shows actions says so. Unknown features are kept
+	// too, so a later agent that knows them needn't wait for the phone to
+	// announce again; malformed names and duplicates are not.
+	f.phone.Features = []string{msg.FeatureAction, "teleport", "teleport", "", "Bad Name", strings.Repeat("x", 33)}
 	f.now = f.now.Add(time.Minute)
 	env, _ = f.phone.PhoneUpdate(f.desktop.ID())
 	if code := f.post(env); code != http.StatusAccepted {
 		t.Fatalf("update with features: %d", code)
 	}
-	if p, _ = f.store.Get(f.phone.ID()); !p.Supports(msg.FeatureAction) || len(p.Features) != 1 {
+	if p, _ = f.store.Get(f.phone.ID()); !p.Supports(msg.FeatureAction) || !slices.Equal(p.Features, []string{msg.FeatureAction, "teleport"}) {
 		t.Fatalf("features %q", p.Features)
 	}
+	// §6.8: "relays" is kept too, and the hook sees the record before and after.
+	hook := make(chan [2]store.Phone, 1)
+	f.h.OnPhoneUpdated = func(prev, next store.Phone) { hook <- [2]store.Phone{prev, next} }
+	f.phone.Features = []string{msg.FeatureAction, msg.FeatureRelays}
+	f.now = f.now.Add(time.Minute)
+	env, _ = f.phone.PhoneUpdate(f.desktop.ID())
+	if code := f.post(env); code != http.StatusAccepted {
+		t.Fatalf("update with relays: %d", code)
+	}
+	if p, _ = f.store.Get(f.phone.ID()); !p.Supports(msg.FeatureRelays) {
+		t.Fatalf("features %q", p.Features)
+	}
+	if h := <-hook; h[0].Supports(msg.FeatureRelays) || !h[1].Supports(msg.FeatureRelays) {
+		t.Fatalf("hook prev %q next %q", h[0].Features, h[1].Features)
+	}
+	f.h.OnPhoneUpdated = nil
 	// An update claiming another phone id is rejected.
 	info := f.phone.Info()
 	info.ID = "AAAAAAAAAAAAAAAAAAAAAA"
@@ -796,5 +816,23 @@ func TestPairRevokeFromStrangerIs401(t *testing.T) {
 	}
 	if _, ok := f.store.Get(f.phone.ID()); !ok {
 		t.Fatal("a stranger must not unpair the phone")
+	}
+}
+
+// §4.1.1: at most maxFeatures names are stored, in the phone's order.
+func TestStoredFeaturesCap(t *testing.T) {
+	var in, want []string
+	for i := range 20 {
+		in = append(in, fmt.Sprintf("f%d", i))
+	}
+	want = in[:maxFeatures]
+	if got := storedFeatures(in); !slices.Equal(got, want) {
+		t.Fatalf("got %q", got)
+	}
+	if got := storedFeatures(nil); got != nil {
+		t.Fatalf("nil in: %q", got)
+	}
+	if got := storedFeatures([]string{"a.b-c_9", "A", "a b", "é"}); !slices.Equal(got, []string{"a.b-c_9"}) {
+		t.Fatalf("charset: %q", got)
 	}
 }

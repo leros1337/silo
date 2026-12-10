@@ -47,6 +47,20 @@ func (e *RateLimitError) Error() string {
 
 func (e *RateLimitError) Unwrap() error { return ErrRateLimited }
 
+// HTTPError is a relay answer without a more specific error above (5xx, 400,
+// other 4xx). It is an ErrRejected.
+type HTTPError struct {
+	Op     string // "push", "stash"
+	Code   int
+	Detail string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("%v: %s HTTP %d: %s", ErrRejected, e.Op, e.Code, e.Detail)
+}
+
+func (e *HTTPError) Unwrap() error { return ErrRejected }
+
 // Client talks to one relay.
 type Client struct {
 	BaseURL  string
@@ -60,6 +74,8 @@ type Client struct {
 	PingInterval time.Duration
 	// OnConnect, if set, runs after each successful (re)connect.
 	OnConnect func()
+	// OnDisconnect, if set, runs when a connected WebSocket drops.
+	OnDisconnect func(err error)
 }
 
 func (c *Client) now() time.Time {
@@ -131,7 +147,7 @@ func statusError(op string, code int, hdr http.Header, raw []byte) error {
 	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
 		detail = e.Error
 	}
-	return fmt.Errorf("%w: %s HTTP %d: %s", ErrRejected, op, code, detail)
+	return &HTTPError{Op: op, Code: code, Detail: detail}
 }
 
 func retryAfter(v string) time.Duration {
@@ -156,10 +172,13 @@ func (c *Client) Stash(ctx context.Context, env *proto.Envelope) error {
 		return err
 	}
 	if code != http.StatusCreated && code != http.StatusOK && code != http.StatusNoContent {
-		if code == http.StatusTooManyRequests {
-			return statusError("stash", code, hdr, raw)
+		// Mapped like push answers, so failover (§6.8) treats them alike.
+		err := statusError("stash", code, hdr, raw)
+		var he *HTTPError
+		if errors.As(err, &he) {
+			return err // already names the stash
 		}
-		return fmt.Errorf("%w: stash HTTP %d: %s", ErrRejected, code, strings.TrimSpace(string(raw)))
+		return fmt.Errorf("stash HTTP %d: %w", code, err)
 	}
 	return nil
 }
@@ -277,7 +296,7 @@ func (c *Client) RunWebSocket(ctx context.Context, handle func(ctx context.Conte
 	}
 }
 
-func (c *Client) session(ctx context.Context, handle func(ctx context.Context, frame []byte)) error {
+func (c *Client) session(ctx context.Context, handle func(ctx context.Context, frame []byte)) (err error) {
 	u, err := c.wsURL()
 	if err != nil {
 		return err
@@ -302,6 +321,9 @@ func (c *Client) session(ctx context.Context, handle func(ctx context.Context, f
 	c.log().Info("relay websocket connected")
 	if c.OnConnect != nil {
 		c.OnConnect()
+	}
+	if c.OnDisconnect != nil {
+		defer func() { c.OnDisconnect(err) }()
 	}
 
 	sctx, stop := context.WithCancel(ctx)

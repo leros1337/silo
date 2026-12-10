@@ -76,8 +76,9 @@ type Handler struct {
 	// OnPhoneRevoked runs after a phone unpaired this desktop (pair_revoke)
 	// and was removed from the store; the daemon fails its pending requests.
 	OnPhoneRevoked func(phone store.Phone)
-	// OnPhoneUpdated runs after a phone_update was stored (relay moves, §4.6).
-	OnPhoneUpdated func(phone store.Phone)
+	// OnPhoneUpdated runs after a phone_update was stored (relay moves, §4.6,
+	// backup relays, §6.8) with the record before and after.
+	OnPhoneUpdated func(prev, next store.Phone)
 	// PairHold bounds how long a direct pair_confirm request is held open
 	// for the decision (default DefaultPairHold).
 	PairHold time.Duration
@@ -386,7 +387,7 @@ func (h *Handler) process(env *proto.Envelope, out *procOut) (int, error) {
 			return reject(http.StatusInternalServerError, err)
 		}
 		if h.OnPhoneUpdated != nil {
-			h.OnPhoneUpdated(next)
+			h.OnPhoneUpdated(phone, next)
 		}
 		return http.StatusAccepted, nil
 	}
@@ -496,7 +497,7 @@ func (h *Handler) phoneRecord(from string, info msg.PhoneInfo, keys []msg.KeyInf
 		}
 	}
 	rec := store.Phone{ID: info.ID, Name: info.Name, KEM: info.KEM, Sig: info.Sig, Grant: grant,
-		Keys: make([]store.Key, 0, len(keys)), Features: knownFeatures(features)}
+		Keys: make([]store.Key, 0, len(keys)), Features: storedFeatures(features)}
 	for _, k := range keys {
 		if _, err := sshwire.ValidateKeyBlob(k.Blob); err != nil {
 			code, err := reject(http.StatusBadRequest, fmt.Errorf("%w: key %q: %v", errBadPayload, k.Name, err))
@@ -519,14 +520,34 @@ func (h *Handler) phoneRecord(from string, info msg.PhoneInfo, keys []msg.KeyInf
 	return rec, 0, nil
 }
 
-// knownFeatures keeps the features this desktop understands (unknown ones
-// are dropped, not stored).
-func knownFeatures(fs []string) []string {
+// maxFeatures caps how many feature names a phone can store (§4.1.1).
+const maxFeatures = 16
+
+// storedFeatures keeps the features a phone announced, known or not: a later
+// agent that understands one then knows it without waiting for the phone to
+// announce again (§4.1.1). Names are 1–32 characters of a-z 0-9 . _ -;
+// malformed names and duplicates are dropped, and at most maxFeatures kept.
+func storedFeatures(fs []string) []string {
 	var out []string
 	for _, f := range fs {
-		if f == msg.FeatureAction && !slices.Contains(out, f) {
+		if len(out) == maxFeatures {
+			break
+		}
+		if validFeature(f) && !slices.Contains(out, f) {
 			out = append(out, f)
 		}
 	}
 	return out
+}
+
+func validFeature(f string) bool {
+	if f == "" || len(f) > 32 {
+		return false
+	}
+	for _, c := range []byte(f) {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }

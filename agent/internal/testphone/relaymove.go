@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 
 	"github.com/leros1337/silo/proto/go/msg"
 	"github.com/leros1337/silo/proto/go/proto"
@@ -17,13 +18,49 @@ var ErrStaleRelayUpdate = errors.New("testphone: relay_update older than the las
 // RelayMove is what HandleRelayUpdate changed, for FinishRelayMove.
 type RelayMove struct {
 	DesktopID string
-	From, To  string // previous and new relay ("" = none)
-	Reply     msg.Reply
+	From, To  string // previous and new primary relay ("" = none)
+	// FromList / ToList are the whole lists (§6.8), primary first.
+	FromList, ToList []string
+	Reply            msg.Reply
+}
+
+// relayList checks a relay_update's list as a phone does (§6.8:
+// msg.RelayUpdate.List), except that http relay URLs are accepted, for
+// loopback development relays.
+func relayList(u msg.RelayUpdate) ([]string, error) {
+	ok := func(s string) bool {
+		r, err := url.Parse(s)
+		return err == nil && (r.Scheme == "https" || r.Scheme == "http") && r.Host != ""
+	}
+	if u.Relays == nil {
+		if u.Relay == "" {
+			return nil, nil
+		}
+		if !ok(u.Relay) {
+			return nil, fmt.Errorf("testphone: bad relay %q", u.Relay)
+		}
+		return []string{u.Relay}, nil
+	}
+	if u.Relay == "" || len(u.Relays) == 0 || len(u.Relays) > msg.MaxRelays ||
+		msg.NormalizeRelayURL(u.Relays[0]) != msg.NormalizeRelayURL(u.Relay) {
+		return nil, fmt.Errorf("testphone: bad relays %q (relay %q)", u.Relays, u.Relay)
+	}
+	seen := map[string]bool{}
+	for _, r := range u.Relays {
+		n := msg.NormalizeRelayURL(r)
+		if !ok(r) || seen[n] {
+			return nil, fmt.Errorf("testphone: bad relay %q in relays", r)
+		}
+		seen[n] = true
+	}
+	return slices.Clone(u.Relays), nil
 }
 
 // HandleRelayUpdate applies a relay_update from a confirmed desktop (§4.6):
-// new relay (or none), endpoints from reply when given, ordering by ts. Unlike
-// the app it accepts http relay URLs, for loopback development relays.
+// new relay (or none), endpoints from reply when given, ordering by ts. A
+// phone with msg.FeatureRelays also keeps the relay list (§6.8); others use
+// the primary only. Unlike the app it accepts http relay URLs, for loopback
+// development relays.
 func (p *Phone) HandleRelayUpdate(env *proto.Envelope) (RelayMove, error) {
 	if env.Kind != proto.KindRelayUpdate {
 		return RelayMove{}, fmt.Errorf("testphone: unexpected kind %q", env.Kind)
@@ -43,19 +80,25 @@ func (p *Phone) HandleRelayUpdate(env *proto.Envelope) (RelayMove, error) {
 	if err := json.Unmarshal(pt, &u); err != nil {
 		return RelayMove{}, err
 	}
-	if u.Relay != "" {
-		r, err := url.Parse(u.Relay)
-		if err != nil || (r.Scheme != "https" && r.Scheme != "http") || r.Host == "" {
-			return RelayMove{}, fmt.Errorf("testphone: bad relay %q", u.Relay)
+	list := []string(nil)
+	if msg.HasFeature(p.features(), msg.FeatureRelays) {
+		if list, err = relayList(u); err != nil {
+			return RelayMove{}, err
 		}
+	} else if list, err = relayList(msg.RelayUpdate{Relay: u.Relay}); err != nil {
+		return RelayMove{}, err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if env.TS <= d.relayUpdatedAt {
 		return RelayMove{}, ErrStaleRelayUpdate
 	}
-	m := RelayMove{DesktopID: d.ID, From: d.Relay, To: u.Relay, Reply: u.Reply}
+	m := RelayMove{DesktopID: d.ID, From: d.Relay, To: u.Relay, FromList: d.RelayList(), ToList: list, Reply: u.Reply}
 	d.Relay, d.relayUpdatedAt = u.Relay, env.TS
+	d.Relays = nil
+	if len(list) > 1 {
+		d.Relays = list
+	}
 	if len(u.Reply.Endpoints) > 0 {
 		d.Endpoints = append([]string(nil), u.Reply.Endpoints...)
 	}
@@ -63,24 +106,38 @@ func (p *Phone) HandleRelayUpdate(env *proto.Envelope) (RelayMove, error) {
 }
 
 // FinishRelayMove does what the app does after a relay_update: register at
-// the new relay, send phone_update (fresh grant, none without a relay) to the
-// reply endpoints and then the new relay, and at the old relay unregister if
-// no other desktop uses it, else revoke this desktop's grants there.
+// every new relay, send phone_update (fresh grant if at least one relay took
+// the registration, none without a relay) to the reply endpoints and then the
+// new relays in order, and at each relay that left the list unregister if no
+// other desktop uses it, else revoke this desktop's grants there.
 func (p *Phone) FinishRelayMove(ctx context.Context, m RelayMove) (via string, code int, err error) {
 	d := p.Desktop(m.DesktopID)
 	if d == nil {
 		return "", 0, ErrUnknownDesktop
 	}
+	to := m.ToList
+	if to == nil && m.To != "" {
+		to = []string{m.To}
+	}
 	var g *msg.Grant
-	if m.To != "" {
-		if err := p.Register(ctx, m.To); err != nil {
-			return "", 0, err
+	registered := 0
+	var regErr error
+	for _, r := range to {
+		if err := p.Register(ctx, r); err != nil {
+			regErr = err
+			continue
 		}
+		registered++
+	}
+	if len(to) > 0 && registered == 0 {
+		return "", 0, regErr
+	}
+	if registered > 0 {
 		if g, err = p.grant(d.ID); err != nil {
 			return "", 0, err
 		}
 	}
-	pt, err := json.Marshal(msg.PhoneUpdate{Phone: p.Info(), Keys: p.KeyInfos(), Grant: g})
+	pt, err := json.Marshal(msg.PhoneUpdate{Phone: p.Info(), Keys: p.KeyInfos(), Grant: g, Features: p.features()})
 	if err != nil {
 		return "", 0, err
 	}
@@ -88,15 +145,26 @@ func (p *Phone) FinishRelayMove(ctx context.Context, m RelayMove) (via string, c
 	if err != nil {
 		return "", 0, err
 	}
-	via, code, err = Deliver(ctx, m.Reply.Endpoints, m.To, d.ID, m.Reply.Relay, env)
+	via, code, err = DeliverVia(ctx, m.Reply.Endpoints, to, d.ID, m.Reply.Relay, env)
 	if err != nil {
 		return via, code, err
 	}
-	if m.From != "" && m.From != m.To {
-		if p.relayInUse(m.From) {
-			err = p.Revoke(ctx, m.From, d.ID)
+	from := m.FromList
+	if from == nil && m.From != "" {
+		from = []string{m.From}
+	}
+	for _, old := range from {
+		if slices.ContainsFunc(to, func(r string) bool { return msg.NormalizeRelayURL(r) == msg.NormalizeRelayURL(old) }) {
+			continue
+		}
+		var e error
+		if p.relayInUse(old) {
+			e = p.Revoke(ctx, old, d.ID)
 		} else {
-			err = p.Unregister(ctx, m.From)
+			e = p.Unregister(ctx, old)
+		}
+		if e != nil && err == nil {
+			err = e
 		}
 	}
 	return via, code, err
@@ -106,7 +174,7 @@ func (p *Phone) relayInUse(relay string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, d := range p.desktops {
-		if d.Relay == relay {
+		if slices.Contains(d.RelayList(), relay) {
 			return true
 		}
 	}

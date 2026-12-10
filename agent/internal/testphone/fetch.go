@@ -50,6 +50,16 @@ func getEnvelope(ctx context.Context, c *http.Client, url string) (*proto.Envelo
 // connection error or 5xx moves on; a 4xx is final. The envelope must match
 // the fetch metadata (from, id).
 func FetchEnvelope(ctx context.Context, f msg.Fetch, relay string) (*proto.Envelope, string, error) {
+	var relays []string
+	if relay != "" {
+		relays = []string{relay}
+	}
+	return FetchEnvelopeVia(ctx, f, relays)
+}
+
+// FetchEnvelopeVia is FetchEnvelope with the desktop's relay list (§6.8):
+// after the endpoints, the stash at each relay in order.
+func FetchEnvelopeVia(ctx context.Context, f msg.Fetch, relays []string) (*proto.Envelope, string, error) {
 	direct := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 		DialContext: (&dialer{timeout: 2 * time.Second}).DialContext,
 	}}
@@ -57,9 +67,11 @@ func FetchEnvelope(ctx context.Context, f msg.Fetch, relay string) (*proto.Envel
 	for _, ep := range f.Endpoints {
 		sources = append(sources, [2]string{ep, strings.TrimRight(ep, "/") + "/v1/outbox/" + f.ID})
 	}
-	if f.Relay && relay != "" {
-		u := StashURL(relay, f.From, f.ID)
-		sources = append(sources, [2]string{u, u})
+	if f.Relay {
+		for _, relay := range relays {
+			u := StashURL(relay, f.From, f.ID)
+			sources = append(sources, [2]string{u, u})
+		}
 	}
 	lastErr := errors.New("testphone: nowhere to fetch from")
 	for _, s := range sources {
@@ -90,7 +102,7 @@ func (p *Phone) HandleFetch(ctx context.Context, f msg.Fetch) (*proto.Envelope, 
 	if f.To != p.ID() {
 		return nil, msg.SignRequest{}, "", errors.New("testphone: fetch is for another phone")
 	}
-	env, via, err := FetchEnvelope(ctx, f, d.Relay)
+	env, via, err := FetchEnvelopeVia(ctx, f, d.RelayList())
 	if err != nil {
 		return nil, msg.SignRequest{}, via, err
 	}
