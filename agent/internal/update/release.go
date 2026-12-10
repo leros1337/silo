@@ -237,30 +237,48 @@ func BinaryNames(goos string) []string {
 	return []string{"silo-agent"}
 }
 
+// Payload is what a release archive carries for one platform.
+type Payload struct {
+	Binaries []Binary // named by BinaryNames(goos), in that order
+	App      []File   // AppBundle's files (macOS); nil when the archive has none
+}
+
 // Fetch downloads the archive for goos/goarch, checks the signed checksums
 // and returns the binaries named by BinaryNames(goos), in that order.
 func (c *Client) Fetch(ctx context.Context, r Release, goos, goarch string) ([]Binary, error) {
+	p, err := c.FetchPayload(ctx, r, goos, goarch)
+	return p.Binaries, err
+}
+
+// FetchPayload is Fetch that also returns the macOS notification helper.
+func (c *Client) FetchPayload(ctx context.Context, r Release, goos, goarch string) (Payload, error) {
 	arc, err := c.fetchArchive(ctx, r, goos, goarch)
 	if err != nil {
-		return nil, err
+		return Payload{}, err
 	}
 	names := BinaryNames(goos)
 	if strings.HasSuffix(AssetName(r.Version, goos, goarch), ".zip") {
 		files, err := ExtractZip(arc, names, maxBinary)
 		if err != nil {
-			return nil, err
+			return Payload{}, err
 		}
 		bins := make([]Binary, 0, len(names))
 		for _, n := range names {
 			bins = append(bins, Binary{Name: n, Data: files[n]})
 		}
-		return bins, nil
+		return Payload{Binaries: bins}, nil
 	}
 	b, err := ExtractBinary(arc, names[0], maxBinary)
 	if err != nil {
-		return nil, err
+		return Payload{}, err
 	}
-	return []Binary{{Name: names[0], Data: b}}, nil
+	p := Payload{Binaries: []Binary{{Name: names[0], Data: b}}}
+	if goos == "darwin" {
+		if p.App, err = ExtractDir(arc, AppBundle, maxApp); err != nil {
+			return Payload{}, err
+		}
+	}
+	return p, nil
 }
 
 // fetchArchive downloads the archive for goos/goarch and returns it once the
