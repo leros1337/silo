@@ -210,21 +210,28 @@ func confirmUpdate(e *env, yes bool, prompt string) error {
 
 // selfReplace downloads and verifies the release and swaps the binaries:
 // silo-agent in place (Linux, macOS), or silo-agent.exe and silo-agentw.exe
-// with the running ones renamed to .old (Windows).
+// with the running ones renamed to .old (Windows). On macOS the notification
+// helper SiloAgent.app next to silo-agent is replaced too.
 func selfReplace(ctx context.Context, e *env, client *update.Client, rel update.Release, exe string) error {
 	e.printf("Downloading %s %s/%s and checking its signature...\n", rel.Tag, updateGOOS, runtime.GOARCH)
-	bins, err := client.Fetch(ctx, rel, updateGOOS, runtime.GOARCH)
+	p, err := client.FetchPayload(ctx, rel, updateGOOS, runtime.GOARCH)
 	if err != nil {
 		return err
 	}
 	check := func(tmp string) error { return checkNewBinary(tmp, rel.Version) }
 	if updateGOOS == "windows" {
-		err = update.ReplaceFiles(filepath.Dir(exe), bins, check)
+		err = update.ReplaceFiles(filepath.Dir(exe), p.Binaries, check)
 	} else {
-		err = update.ReplaceExecutable(exe, bins[0].Data, check)
+		err = update.ReplaceExecutable(exe, p.Binaries[0].Data, check)
 	}
 	if err != nil {
 		return err
+	}
+	// After the binary, which has passed its check: an old helper works with
+	// the new binary and the other way round, so a failure here costs only
+	// the newer helper.
+	if err := update.InstallApp(filepath.Dir(exe), p.App); err != nil {
+		return fmt.Errorf("updated %s to %s, but not %s next to it (desktop notifications): %w", exe, rel.Version, update.AppBundle, err)
 	}
 	e.printf("Updated %s to %s\n", exe, rel.Version)
 	return nil

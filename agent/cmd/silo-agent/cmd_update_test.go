@@ -42,11 +42,16 @@ func releaseArchive(t *testing.T, goos, ver string) []byte {
 		_ = zw.Close()
 		return arc.Bytes()
 	}
-	bin := []byte("new " + ver)
 	gz := gzip.NewWriter(&arc)
 	tw := tar.NewWriter(gz)
-	_ = tw.WriteHeader(&tar.Header{Name: "silo-agent", Mode: 0o755, Size: int64(len(bin)), Typeflag: tar.TypeReg})
-	_, _ = tw.Write(bin)
+	add := func(name, body string) {
+		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg})
+		_, _ = tw.Write([]byte(body))
+	}
+	add("silo-agent", "new "+ver)
+	if goos == "darwin" {
+		add(update.AppBundle+"/Contents/MacOS/silo-notify", "helper "+ver)
+	}
 	_ = tw.Close()
 	_ = gz.Close()
 	return arc.Bytes()
@@ -233,7 +238,15 @@ func TestUpdateReplacesBinaryAndRestarts(t *testing.T) {
 			if !strings.Contains(out, "1.1.0") || len(h.pm) != 0 {
 				t.Fatal(out, h.pm)
 			}
-			if ents, _ := os.ReadDir(filepath.Dir(h.exe)); len(ents) != 1 {
+			want := 1
+			if goos == "darwin" {
+				want = 2
+				helper := filepath.Join(filepath.Dir(h.exe), update.AppBundle, "Contents", "MacOS", "silo-notify")
+				if b, _ := os.ReadFile(helper); string(b) != "helper 1.1.0" {
+					t.Fatalf("helper %q", b)
+				}
+			}
+			if ents, _ := os.ReadDir(filepath.Dir(h.exe)); len(ents) != want {
 				t.Fatalf("leftover files: %v", ents)
 			}
 		})
