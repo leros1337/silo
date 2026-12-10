@@ -10,9 +10,11 @@ import (
 // State is the running daemon's live view, written to agent-state.json for
 // `silo-agent status` (removed on clean shutdown).
 type State struct {
-	PID       int       `json:"pid"`
-	Endpoints []string  `json:"endpoints"`
-	Updated   time.Time `json:"updated"`
+	PID       int      `json:"pid"`
+	Endpoints []string `json:"endpoints"`
+	// Relays: each relay's WebSocket, primary first (§6.8).
+	Relays  []RelayState `json:"relays,omitempty"`
+	Updated time.Time    `json:"updated"`
 }
 
 // ReadState reads the state file.

@@ -36,7 +36,8 @@ commands:
   status    show configuration, daemon and paired phones
   keys      print public keys and git / ssh setup hints
   unpair    remove a paired phone: unpair <phone id or name>
-  relay     move to another relay without re-pairing: relay set <url|off>
+  relay     change relays without re-pairing: relay set <url [url...] | off>
+            | add <url> | remove <url>  (first = primary, up to 2 backups)
   action    named commands that need an SSH login; the phone shows the command:
             action add | run | list | show | remove  (see: action help)
   service   start at login: service install [--set-env] | uninstall | status | restart
@@ -166,8 +167,16 @@ func (e *env) load(create bool) (config.Config, *proto.Identity, error) {
 	if err != nil {
 		return config.Config{}, nil, err
 	}
+	e.warnRelays(cfg)
 	id, _, _, err := e.loadIdentity(cfg, create, e.cliLogger())
 	return cfg, id, err
+}
+
+// warnRelays reports backup relays config.json lists but Load left out.
+func (e *env) warnRelays(cfg config.Config) {
+	for _, w := range cfg.RelayWarnings {
+		fmt.Fprintf(e.stderr, "warning: config.json: %s (fix with `silo-agent relay set`)\n", w)
+	}
 }
 
 // cliLogger reports identity migration / fallback warnings for one-shot

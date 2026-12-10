@@ -54,6 +54,16 @@ type phoneStatus struct {
 	Keys        []keyStatus `json:"keys"`
 }
 
+type relayStatus struct {
+	URL   string         `json:"url,omitempty"`
+	Role  string         `json:"role,omitempty"` // primary | backup
+	Info  *relayapi.Info `json:"info,omitempty"`
+	Error string         `json:"error,omitempty"`
+	// WebSocket is the running agent's connection: connected |
+	// disconnected; empty when the agent is not running.
+	WebSocket string `json:"websocket,omitempty"`
+}
+
 type statusReport struct {
 	ID          string `json:"id"`
 	Fingerprint string `json:"fingerprint"`
@@ -63,12 +73,12 @@ type statusReport struct {
 		Store    string `json:"store"`
 		Location string `json:"location"`
 	} `json:"identity"`
-	Relay struct {
-		URL   string         `json:"url,omitempty"`
-		Info  *relayapi.Info `json:"info,omitempty"`
-		Error string         `json:"error,omitempty"`
-	} `json:"relay"`
-	Agent struct {
+	// Relay is the primary (kept for v1.1 consumers); Relays lists all.
+	Relay  relayStatus   `json:"relay"`
+	Relays []relayStatus `json:"relays,omitempty"`
+	// RelayWarnings: backup relays in config.json that are not used.
+	RelayWarnings []string `json:"relay_warnings,omitempty"`
+	Agent         struct {
 		Address string `json:"address"`
 		Running bool   `json:"running"`
 		Keys    int    `json:"keys"`
@@ -107,14 +117,23 @@ func cmdStatus(e *env, args []string) error {
 	defer cancel()
 
 	var r statusReport
-	r.ID, r.Name, r.ConfigDir, r.Relay.URL = id.ID(), cfg.Name, e.dir, cfg.RelayURL
+	r.ID, r.Name, r.ConfigDir = id.ID(), cfg.Name, e.dir
+	r.RelayWarnings = cfg.RelayWarnings
 	r.Fingerprint = msg.Fingerprint(id.SigPublic())
-	if cfg.RelayURL != "" {
-		if info, err := relayInfoFunc(ctx, cfg.RelayURL); err != nil {
-			r.Relay.Error = err.Error()
-		} else {
-			r.Relay.Info = &info
+	for i, u := range cfg.Relays() {
+		rs := relayStatus{URL: u, Role: "backup"}
+		if i == 0 {
+			rs.Role = "primary"
 		}
+		if info, err := relayInfoFunc(ctx, u); err != nil {
+			rs.Error = err.Error()
+		} else {
+			rs.Info = &info
+		}
+		r.Relays = append(r.Relays, rs)
+	}
+	if len(r.Relays) > 0 {
+		r.Relay = r.Relays[0]
 	}
 	r.Identity.Store, r.Identity.Location = backend.Name(), backend.Location()
 	r.Agent.Address = cfg.AgentAddress()
@@ -126,6 +145,10 @@ func cmdStatus(e *env, args []string) error {
 	}
 	if s, err := daemon.ReadState(e.paths().State()); err == nil && r.Agent.Running {
 		r.Inbox.Endpoints, r.Inbox.Live = s.Endpoints, true
+		setWebSockets(r.Relays, s.Relays)
+		if len(r.Relays) > 0 {
+			r.Relay = r.Relays[0]
+		}
 	} else if in, err := daemon.ResolveInbox(ctx, cfg, daemon.DefaultDiscover); err == nil {
 		r.Inbox.Endpoints = in.Endpoints
 	}
@@ -150,13 +173,26 @@ func cmdStatus(e *env, args []string) error {
 	e.printf("Silo desktop %q\n", r.Name)
 	e.printf("  id:      %s\n  fingerprint: %s\n  config:  %s\n", r.ID, r.Fingerprint, r.ConfigDir)
 	e.printf("  identity: %s (%s)\n", r.Identity.Store, r.Identity.Location)
-	switch {
-	case r.Relay.URL == "":
+	if len(r.Relays) == 0 {
 		e.printf("  relay:   not configured\n")
-	case r.Relay.Info != nil:
-		e.printf("  relay:   %s (%s)\n", r.Relay.URL, describeRelay(*r.Relay.Info))
-	default:
-		e.printf("  relay:   %s (unreachable: %s)\n", r.Relay.URL, r.Relay.Error)
+	}
+	for _, w := range r.RelayWarnings {
+		e.printf("  warning: config.json: %s (fix with `silo-agent relay set`)\n", w)
+	}
+	for _, rs := range r.Relays {
+		var parts []string
+		if len(r.Relays) > 1 {
+			parts = append(parts, rs.Role)
+		}
+		if rs.Info != nil {
+			parts = append(parts, describeRelay(*rs.Info))
+		} else {
+			parts = append(parts, "unreachable: "+rs.Error)
+		}
+		if rs.WebSocket != "" {
+			parts = append(parts, "websocket "+rs.WebSocket)
+		}
+		e.printf("  relay:   %s (%s)\n", rs.URL, strings.Join(parts, "; "))
 	}
 	if r.Agent.Running {
 		e.printf("  agent:   %s (running, %d key(s))\n", r.Agent.Address, r.Agent.Keys)
@@ -185,14 +221,14 @@ func cmdStatus(e *env, args []string) error {
 		}
 	}
 	if len(r.RelayMoves) > 0 {
-		e.printf("\nMoving to %s (%d phone(s)):\n", relayLabel(r.Relay.URL), len(r.RelayMoves))
+		e.printf("\nMoving to %s (%d phone(s)):\n", relaysLabel(cfg.Relays()), len(r.RelayMoves))
 		for _, m := range r.RelayMoves {
 			state := fmt.Sprintf("not told yet (attempts=%d: %s); retried by the agent", m.Attempts, m.LastError)
 			if m.Pushed {
 				state = "told; waiting for it to confirm (open Silo on the phone)"
 			}
 			e.printf("  %s [%s]  since=%s  via=%s  %s\n", m.Name, msg.Fingerprint(m.Sig),
-				m.Created.Local().Format("2006-01-02 15:04"), m.Via, state)
+				m.Created.Local().Format("2006-01-02 15:04"), strings.Join(m.ViaRelays(), ","), state)
 		}
 	}
 	e.printf("\nPaired phones (%d):\n", len(r.Phones))
@@ -210,6 +246,21 @@ func cmdStatus(e *env, args []string) error {
 		}
 	}
 	return nil
+}
+
+// setWebSockets copies the running agent's WebSocket state onto rs.
+func setWebSockets(rs []relayStatus, live []daemon.RelayState) {
+	for i := range rs {
+		for _, l := range live {
+			if !sameRelay(l.URL, rs[i].URL) {
+				continue
+			}
+			rs[i].WebSocket = "disconnected"
+			if l.Connected {
+				rs[i].WebSocket = "connected"
+			}
+		}
+	}
 }
 
 func cmdUnpair(e *env, args []string) error {
@@ -250,15 +301,18 @@ func cmdUnpair(e *env, args []string) error {
 	}
 	// §4.5: tell the phone with pair_revoke (inline push), keeping a
 	// tombstone for the daemon to retry if that fails now.
-	client := &relay.Client{BaseURL: cfg.RelayURL, Identity: id}
-	push := func(ctx context.Context, ph store.Phone, env *proto.Envelope) error {
-		_, err := client.Push(ctx, ph.ID, *ph.Grant, env)
+	// Through every relay in order with failover (§6.8).
+	push := func(ctx context.Context, relays []string, ph store.Phone, env *proto.Envelope) error {
+		if relays == nil {
+			relays = cfg.Relays()
+		}
+		_, err := relay.PushAny(ctx, relayClients(relays, id), ph.ID, *ph.Grant, env)
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	tombs := &tombstone.Store{Path: e.paths().Tombstones()}
-	res, err := tombstone.Unpair(ctx, id, st, tombs, p.ID, push, time.Now())
+	res, err := tombstone.Unpair(ctx, id, st, tombs, p.ID, cfg.Relays(), push, time.Now())
 	if err != nil {
 		return err
 	}

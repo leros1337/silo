@@ -52,7 +52,7 @@ func (p *Phone) deliverRevoke(ctx context.Context, t *phoneTombstone) (bool, err
 	if err != nil {
 		return false, err
 	}
-	_, code, err := Deliver(ctx, t.desk.Endpoints, t.desk.Relay, t.desk.ID, true, env)
+	_, code, err := DeliverVia(ctx, t.desk.Endpoints, t.desk.RelayList(), t.desk.ID, true, env)
 	if err != nil {
 		return false, err
 	}

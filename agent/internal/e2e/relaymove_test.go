@@ -19,8 +19,8 @@ import (
 // pushVia is what `silo-agent relay set` uses: an inline push through a
 // given relay with the phone's grant.
 func pushVia(id *proto.Identity) relaymove.PushFunc {
-	return func(ctx context.Context, via string, p store.Phone, env *proto.Envelope) error {
-		_, err := (&relay.Client{BaseURL: via, Identity: id}).Push(ctx, p.ID, *p.Grant, env)
+	return func(ctx context.Context, via []string, p store.Phone, env *proto.Envelope) error {
+		_, err := relay.PushAny(ctx, relay.Clients(via, id, nil), p.ID, *p.Grant, env)
 		return err
 	}
 }
@@ -68,7 +68,7 @@ func TestRelayMoveToAnotherRelay(t *testing.T) {
 
 	moves := &relaymove.Store{Path: config.Paths{Dir: r.dir}.RelayMoves()}
 	ctx := context.Background()
-	res, err := relaymove.Start(ctx, r.d.Identity(), r.d.Store().Phones(), moves, r.url, srvB.URL,
+	res, err := relaymove.Start(ctx, r.d.Identity(), r.d.Store().Phones(), moves, []string{r.url}, []string{srvB.URL},
 		msg.Reply{Endpoints: r.d.Endpoints(), Relay: true}, pushVia(r.d.Identity()), time.Now())
 	if err != nil || len(res) != 1 || res[0].Outcome != relaymove.Pushed {
 		t.Fatalf("start: %+v %v", res, err)
@@ -100,7 +100,7 @@ func TestRelayMoveToNoRelay(t *testing.T) {
 	r.pair()
 	r.connected(t)
 	moves := &relaymove.Store{Path: config.Paths{Dir: r.dir}.RelayMoves()}
-	res, err := relaymove.Start(context.Background(), r.d.Identity(), r.d.Store().Phones(), moves, r.url, "",
+	res, err := relaymove.Start(context.Background(), r.d.Identity(), r.d.Store().Phones(), moves, []string{r.url}, nil,
 		msg.Reply{Endpoints: r.d.Endpoints()}, pushVia(r.d.Identity()), time.Now())
 	if err != nil || res[0].Outcome != relaymove.Done {
 		t.Fatalf("start: %+v %v", res, err)
@@ -137,7 +137,7 @@ func TestRelayMoveRetriedOnReconnect(t *testing.T) {
 		return nil
 	})
 	moves := &relaymove.Store{Path: config.Paths{Dir: r.dir}.RelayMoves()}
-	res, _ := relaymove.Start(context.Background(), r.d.Identity(), r.d.Store().Phones(), moves, r.url, srvB.URL,
+	res, _ := relaymove.Start(context.Background(), r.d.Identity(), r.d.Store().Phones(), moves, []string{r.url}, []string{srvB.URL},
 		msg.Reply{Endpoints: r.d.Endpoints(), Relay: true}, pushVia(r.d.Identity()), time.Now())
 	if res[0].Outcome != relaymove.Pending {
 		t.Fatalf("%+v", res)

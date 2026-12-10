@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/leros1337/silo/agent/internal/fsutil"
+	"github.com/leros1337/silo/proto/go/msg"
 	"github.com/leros1337/silo/proto/go/proto"
 )
 
@@ -96,9 +99,16 @@ type Config struct {
 	ListenAddr string `json:"listen_addr,omitempty"`
 	Port       int    `json:"port"`
 	// Endpoints overrides the advertised reply endpoints (e.g. for dev setups).
-	Endpoints      []string `json:"endpoints,omitempty"`
-	RelayURL       string   `json:"relay_url,omitempty"`
+	Endpoints []string `json:"endpoints,omitempty"`
+	// RelayURL is the primary relay (the one in the pairing link).
+	RelayURL string `json:"relay_url,omitempty"`
+	// BackupRelays follow the primary, in order (PROTOCOL.md §6.8). Use
+	// Relays for the whole list.
+	BackupRelays   []string `json:"backup_relays,omitempty"`
 	RequestTimeout Duration `json:"request_timeout"`
+	// RelayWarnings lists backup relays Load left out (not https, listed
+	// twice, too many, no primary). Not saved; commands report them.
+	RelayWarnings []string `json:"-"`
 	// SocketPath is the unix agent socket (macOS / Linux).
 	SocketPath string `json:"socket_path,omitempty"`
 	// PipeName is the Windows named pipe.
@@ -162,8 +172,108 @@ func Load(dir string) (Config, error) {
 			return Config{}, fmt.Errorf("config.json: %w", err)
 		}
 	}
+	c.checkBackups()
 	c.fill()
 	return c, nil
+}
+
+// checkBackups drops backup relays a phone would reject, so a hand-edited
+// config.json never stops the agent or the commands that fix it (the
+// primary is kept as is, as v1.1 did). What was dropped is in RelayWarnings.
+func (c *Config) checkBackups() {
+	if len(c.BackupRelays) == 0 {
+		c.BackupRelays = nil
+		return
+	}
+	warn := func(format string, a ...any) { c.RelayWarnings = append(c.RelayWarnings, fmt.Sprintf(format, a...)) }
+	switch {
+	case c.RelayURL == "":
+		warn("backup_relays ignored: no relay_url (primary) is set")
+		c.BackupRelays = nil
+		return
+	case !msg.ValidRelayURL(c.RelayURL):
+		warn("backup_relays ignored: the primary relay_url %q must be an https URL when backups are set", c.RelayURL)
+		c.BackupRelays = nil
+		return
+	}
+	seen := map[string]bool{msg.NormalizeRelayURL(c.RelayURL): true}
+	var keep []string
+	for _, b := range c.BackupRelays {
+		n := msg.NormalizeRelayURL(b)
+		switch {
+		case !msg.ValidRelayURL(b):
+			warn("backup relay %q ignored: backups need an https URL with an ASCII host", b)
+		case seen[n]:
+			warn("backup relay %q ignored: listed twice", b)
+		case len(keep)+1 >= msg.MaxRelays:
+			warn("backup relay %q ignored: at most %d backups", b, msg.MaxRelays-1)
+		default:
+			seen[n] = true
+			keep = append(keep, b)
+		}
+	}
+	c.BackupRelays = keep
+}
+
+// Relays is the desktop's relay list: the primary, then the backups (§6.8).
+// Empty when no relay is configured.
+func (c Config) Relays() []string {
+	if c.RelayURL == "" {
+		return nil
+	}
+	return append([]string{c.RelayURL}, c.BackupRelays...)
+}
+
+// SetRelays replaces the relay list; the first entry becomes the primary.
+func (c *Config) SetRelays(list []string) {
+	c.RelayURL, c.BackupRelays = "", nil
+	if len(list) > 0 {
+		c.RelayURL = list[0]
+	}
+	if len(list) > 1 {
+		c.BackupRelays = slices.Clone(list[1:])
+	}
+}
+
+// ValidateRelays checks a relay list: at most msg.MaxRelays entries,
+// pairwise distinct after msg.NormalizeRelayURL, ASCII hosts. With backups
+// every relay must be https (phones reject the whole list otherwise); a
+// single relay may be plain http, for local development relays.
+func ValidateRelays(list []string) error {
+	if len(list) > msg.MaxRelays {
+		return fmt.Errorf("%d relays; at most %d (a primary and %d backups)", len(list), msg.MaxRelays, msg.MaxRelays-1)
+	}
+	seen := map[string]bool{}
+	for _, r := range list {
+		if !ValidRelayURL(r) {
+			return fmt.Errorf("invalid relay URL %q (https://…)", r)
+		}
+		if len(list) > 1 && !msg.ValidRelayURL(r) {
+			return fmt.Errorf("relay %q: with backup relays every relay must be an https URL (plain http only works for a single development relay)", r)
+		}
+		n := msg.NormalizeRelayURL(r)
+		if seen[n] {
+			return fmt.Errorf("relay %s is listed twice", r)
+		}
+		seen[n] = true
+	}
+	return nil
+}
+
+// ValidRelayURL reports whether s is usable as a relay URL: http or https
+// with an ASCII host (http only for a single development relay, see
+// ValidateRelays).
+func ValidRelayURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && msg.ASCIIHost(u.Hostname())
+}
+
+// SameRelay compares relay URLs after normalisation (§6.8).
+func SameRelay(a, b string) bool { return msg.NormalizeRelayURL(a) == msg.NormalizeRelayURL(b) }
+
+// SameRelays compares relay lists, order included.
+func SameRelays(a, b []string) bool {
+	return slices.EqualFunc(a, b, SameRelay)
 }
 
 // Save writes config.json (mode 0600).

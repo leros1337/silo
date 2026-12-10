@@ -70,6 +70,7 @@ silo-agent keys --email you@example.com                          # public keys +
 silo-agent status
 silo-agent restart                                               # restart the login service (after an update or a config change)
 silo-agent relay set https://relay.example.com|off               # move desktop + phones to another relay (no re-pairing)
+silo-agent relay add https://backup.example.net                  # add a backup relay (up to 2); relay remove URL drops one
 silo-agent action add NAME --git DIR -- git pull                 # a command the phone shows before you approve (see Actions)
 silo-agent action run NAME [--json]
 ```
@@ -131,6 +132,56 @@ unregisters from the old relay once no other desktop uses it.
 - On the phone, Settings › Relays lists every relay it is registered at and
   which desktops use it. Silo unregisters from relays no desktop uses on its
   own; "Forget" does it by hand (and unpairs the desktops still on it).
+
+#### Backup relays
+
+```sh
+silo-agent relay add https://backup.example.net             # append a backup
+silo-agent relay set https://a.example https://b.example    # replace the list; the first is the primary
+silo-agent relay remove https://a.example                   # the next relay becomes the primary
+```
+
+A desktop can use up to three relays (PROTOCOL.md §6.8): a **primary** (the
+one in the pairing QR code, `relay_url` in `config.json`) and up to two
+**backups** (`backup_relays`), kept in order. The relays need no changes,
+and any mix of relay versions works.
+
+- The agent keeps a WebSocket open to **every** relay, each reconnecting on
+  its own, so a reply that arrives through any of them is delivered at once.
+  `status` shows each relay with its role, `/v1/info` and, while the agent
+  runs, whether its WebSocket is connected.
+- **Failover:** every push to a phone (sign requests, `pair_ack`,
+  `pair_revoke`, `relay_update`) goes to the relays in order. A connection
+  error, timeout, `5xx`, `429`, `401` (a private relay that doesn't list this
+  desktop), `403`, `404` or `410` moves on to the next relay; any other `4xx`
+  does not (`413` switches to the fetch path at the same relay). When every relay fails, the error is the first relay's. For large
+  requests the envelope is stashed at the relay about to be pushed through,
+  so after a failover the next relay gets its own stash.
+- **Phones learn the list without re-pairing.** A phone whose Silo app
+  supports backups gets a `relay_update` with the whole list right after
+  pairing, whenever the list changes, and as soon as an existing pairing's
+  `phone_update` announces the feature (after an app update, or at the
+  latest 3 days after an agent update; *Sync keys* in the app does it now). It then
+  registers at every relay. Phones with an older app keep using the primary
+  only and are told only when the primary changes (`relay set` says so).
+  Updates go through the **previous** list, with the same retries as above.
+- `relay add` / `relay set` check each new relay's `/v1/info` (`--force` to
+  skip). `init --relay URL` sets the primary and keeps the backups;
+  `init --relay off` drops them too. With backups every relay must be
+  `https` (phones reject the whole list otherwise); a single `http://` relay
+  still works for local development. Hosts must be ASCII (write an
+  internationalised name in its `xn--` form), and URLs are compared after
+  normalisation (case, default port, trailing slash). Two names for the same
+  relay can't be detected: don't list a relay twice, or its WebSockets keep
+  replacing each other.
+- Backups in a hand-edited `config.json` that break these rules are ignored
+  with a warning (`status`, every command, the agent log) instead of stopping
+  the agent; fix them with `relay set`.
+- Unpairing while a relay is down: the `pair_revoke` is retried through the
+  relay list in force when the phone was unpaired. A pending `pair_revoke` or
+  `relay_update` is given up only when **every** relay answered that the phone
+  or grant is gone (404/403/410); a relay that failed transiently keeps it
+  retrying.
 
 Only one agent runs per socket or pipe. A second `run` exits with
 "silo-agent already running" and never removes a live socket.
