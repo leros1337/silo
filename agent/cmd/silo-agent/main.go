@@ -41,7 +41,7 @@ commands:
   action    named commands that need an SSH login; the phone shows the command:
             action add | run | list | show | remove  (see: action help)
   service   start at login: service install [--set-env] | uninstall | status | restart
-  update    install the latest signed release (Linux; --check reports on any OS)
+  update    install the latest signed release, or run brew / winget for their installs (--check only reports)
   ssh-config  point ~/.ssh/config at the agent: ssh-config install [--host P]... | uninstall | status
   path      put silo-agent on PATH: path install | uninstall | status [--dir DIR]
             (Windows: user PATH; elsewhere: a link in ~/.local/bin)

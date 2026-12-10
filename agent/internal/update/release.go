@@ -1,5 +1,7 @@
 // Package update fetches signed silo-agent releases from GitHub and swaps
-// the running binary (Linux; Homebrew and winget handle macOS and Windows).
+// the installed binaries (one on Linux and macOS, silo-agent.exe and
+// silo-agentw.exe on Windows). Homebrew and winget installs are upgraded by
+// their package manager instead; see cmd/silo-agent/cmd_update.go.
 //
 // Trust chain: the release's checksums.txt must carry an ed25519 signature
 // (checksums.txt.sig) from a key compiled into this binary (keys.go), and the
@@ -220,9 +222,50 @@ func (r Release) asset(name string) (string, bool) {
 	return "", false
 }
 
+// Binary is one executable from a release archive.
+type Binary struct {
+	Name string
+	Data []byte
+}
+
+// BinaryNames lists the executables a goos archive carries. The first is the
+// console binary, which answers `version`.
+func BinaryNames(goos string) []string {
+	if goos == "windows" {
+		return []string{"silo-agent.exe", "silo-agentw.exe"}
+	}
+	return []string{"silo-agent"}
+}
+
 // Fetch downloads the archive for goos/goarch, checks the signed checksums
-// and returns the silo-agent binary inside it.
-func (c *Client) Fetch(ctx context.Context, r Release, goos, goarch string) ([]byte, error) {
+// and returns the binaries named by BinaryNames(goos), in that order.
+func (c *Client) Fetch(ctx context.Context, r Release, goos, goarch string) ([]Binary, error) {
+	arc, err := c.fetchArchive(ctx, r, goos, goarch)
+	if err != nil {
+		return nil, err
+	}
+	names := BinaryNames(goos)
+	if strings.HasSuffix(AssetName(r.Version, goos, goarch), ".zip") {
+		files, err := ExtractZip(arc, names, maxBinary)
+		if err != nil {
+			return nil, err
+		}
+		bins := make([]Binary, 0, len(names))
+		for _, n := range names {
+			bins = append(bins, Binary{Name: n, Data: files[n]})
+		}
+		return bins, nil
+	}
+	b, err := ExtractBinary(arc, names[0], maxBinary)
+	if err != nil {
+		return nil, err
+	}
+	return []Binary{{Name: names[0], Data: b}}, nil
+}
+
+// fetchArchive downloads the archive for goos/goarch and returns it once the
+// signed checksums vouch for it.
+func (c *Client) fetchArchive(ctx context.Context, r Release, goos, goarch string) ([]byte, error) {
 	if len(c.Keys) == 0 {
 		return nil, ErrNoKeys
 	}
@@ -263,5 +306,5 @@ func (c *Client) Fetch(ctx context.Context, r Release, goos, goarch string) ([]b
 	if hex.EncodeToString(got[:]) != want {
 		return nil, fmt.Errorf("update: %s checksum mismatch (download corrupted or tampered with)", name)
 	}
-	return ExtractBinary(arc, "silo-agent", maxBinary)
+	return arc, nil
 }

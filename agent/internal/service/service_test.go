@@ -295,10 +295,29 @@ type fakeWin struct {
 	stopped  int
 	broadcas int
 	approved map[string]bool // StartupApproved state; missing = no entry
+
+	inConsole  bool       // this process runs in the active console session
+	signedIn   bool       // this user is signed in interactively
+	schtasks   [][]string // schtasks.exe calls
+	schtaskErr map[string]error
+	taskStarts bool // whether `schtasks /Run` brings the agent up
 }
 
 func newFakeWin() *fakeWin {
-	return &fakeWin{run: map[string]string{}, env: map[string]string{}, exists: map[string]bool{}}
+	return &fakeWin{run: map[string]string{}, env: map[string]string{}, exists: map[string]bool{},
+		inConsole: true, signedIn: true, taskStarts: true}
+}
+
+func (f *fakeWin) SessionState() (bool, bool) { return f.inConsole, f.signedIn }
+func (f *fakeWin) Schtasks(args ...string) ([]byte, error) {
+	f.schtasks = append(f.schtasks, args)
+	if err := f.schtaskErr[args[0]]; err != nil {
+		return []byte("ERROR: " + err.Error()), err
+	}
+	if args[0] == "/Run" && f.taskStarts {
+		f.running = true
+	}
+	return []byte("SUCCESS"), nil
 }
 
 func (f *fakeWin) SetRunValue(n, v string) error { f.run[n] = v; return nil }
@@ -410,6 +429,156 @@ func TestWindowsStatusAndRestart(t *testing.T) {
 	if err := w.Restart(context.Background(), &out); err != nil || h.stopped != 1 || len(h.started) != 1 {
 		t.Fatalf("restart %v stopped=%d started=%v", err, h.stopped, h.started)
 	}
+}
+
+// ---- starting from a non-interactive session (e.g. Win32-OpenSSH) ----
+
+// A process started from an sshd session dies with it; outside the console
+// session the agent is started in the user's desktop session through a
+// one-time scheduled task running the Run-key command line.
+func winOutsideConsole(t *testing.T) (*fakeWin, *Windows) {
+	t.Helper()
+	h := newFakeWin()
+	h.inConsole = false
+	h.exists[`C:\Tools\silo\silo-agentw.exe`] = true
+	return h, &Windows{Spec: winSpec(), Hooks: h, Sleep: func(time.Duration) {}}
+}
+
+func checkScheduledStart(t *testing.T, h *fakeWin, wantTR string) string {
+	t.Helper()
+	if len(h.started) != 0 {
+		t.Fatalf("started detached from a non-console session: %v", h.started)
+	}
+	if len(h.schtasks) != 3 {
+		t.Fatalf("schtasks calls %v", h.schtasks)
+	}
+	create, run, del := h.schtasks[0], h.schtasks[1], h.schtasks[2]
+	if len(create) < 3 || create[0] != "/Create" || create[1] != "/TN" {
+		t.Fatalf("create %v", create)
+	}
+	name := create[2]
+	if !strings.HasPrefix(name, "SiloAgentStart-") {
+		t.Fatalf("task name %q", name)
+	}
+	want := []string{"/Create", "/TN", name, "/TR", wantTR, "/SC", "ONCE", "/ST", "23:59", "/IT", "/F"}
+	if strings.Join(create, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("create %q\nwant   %q", create, want)
+	}
+	if strings.Join(run, " ") != "/Run /TN "+name || strings.Join(del, " ") != "/Delete /TN "+name+" /F" {
+		t.Fatalf("run %v delete %v", run, del)
+	}
+	return name
+}
+
+func TestWindowsRestartOutsideConsoleUsesScheduledTask(t *testing.T) {
+	h, w := winOutsideConsole(t)
+	// The exact Run-key command line, even one written by an older version.
+	runValue := `C:\Tools\silo\silo-agentw.exe run --log-file C:\Users\L\AppData\Local\silo\agent.log`
+	h.run[RunValueName] = runValue
+	h.running = true
+	var out bytes.Buffer
+	if err := w.Restart(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if h.stopped != 1 || !h.running {
+		t.Fatalf("stopped=%d running=%v", h.stopped, h.running)
+	}
+	first := checkScheduledStart(t, h, runValue)
+
+	// Each start uses a fresh task name.
+	h.schtasks = nil
+	if err := w.Restart(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if second := checkScheduledStart(t, h, runValue); second == first {
+		t.Fatalf("task name reused: %s", second)
+	}
+}
+
+func TestWindowsRestartOutsideConsoleWithoutRunValue(t *testing.T) {
+	h, w := winOutsideConsole(t)
+	if err := w.Restart(context.Background(), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	checkScheduledStart(t, h, `C:\Tools\silo\silo-agentw.exe start --log-file C:\Users\L\AppData\Local\silo\agent.log`)
+}
+
+func TestWindowsRestartNobodySignedIn(t *testing.T) {
+	h, w := winOutsideConsole(t)
+	h.signedIn = false
+	h.run[RunValueName] = "cmd"
+	h.running = true
+	err := w.Restart(context.Background(), &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "sign in") || !strings.Contains(err.Error(), "silo-agent start") {
+		t.Fatalf("got %v", err)
+	}
+	// The running agent is left alone: nothing could replace it.
+	if h.stopped != 0 || len(h.schtasks) != 0 || len(h.started) != 0 {
+		t.Fatalf("stopped=%d schtasks=%v started=%v", h.stopped, h.schtasks, h.started)
+	}
+}
+
+func TestWindowsInstallOutsideConsole(t *testing.T) {
+	h, w := winOutsideConsole(t)
+	var out bytes.Buffer
+	if err := w.Install(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	checkScheduledStart(t, h, h.run[RunValueName])
+
+	// Nobody signed in: auto-start is set up, the agent starts at sign-in.
+	h, w = winOutsideConsole(t)
+	h.signedIn = false
+	out.Reset()
+	if err := w.Install(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.run[RunValueName]; !ok || len(h.schtasks) != 0 || len(h.started) != 0 || !strings.Contains(out.String(), "sign in") {
+		t.Fatalf("run=%v schtasks=%v out=%s", h.run, h.schtasks, out.String())
+	}
+}
+
+func TestWindowsScheduledStartFailures(t *testing.T) {
+	t.Run("schtasks /Run fails", func(t *testing.T) {
+		h, w := winOutsideConsole(t)
+		h.schtaskErr = map[string]error{"/Run": errors.New("access denied")}
+		if err := w.Restart(context.Background(), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "access denied") {
+			t.Fatalf("got %v", err)
+		}
+		if last := h.schtasks[len(h.schtasks)-1]; last[0] != "/Delete" {
+			t.Fatalf("task not deleted: %v", h.schtasks)
+		}
+	})
+	t.Run("schtasks /Create fails", func(t *testing.T) {
+		h, w := winOutsideConsole(t)
+		h.schtaskErr = map[string]error{"/Create": errors.New("bad time")}
+		if err := w.Restart(context.Background(), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "bad time") {
+			t.Fatalf("got %v", err)
+		}
+		if len(h.schtasks) != 1 {
+			t.Fatalf("%v", h.schtasks)
+		}
+	})
+	t.Run("agent never answers", func(t *testing.T) {
+		h, w := winOutsideConsole(t)
+		h.taskStarts = false
+		if err := w.Restart(context.Background(), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "does not answer") {
+			t.Fatalf("got %v", err)
+		}
+		if last := h.schtasks[len(h.schtasks)-1]; last[0] != "/Delete" {
+			t.Fatalf("task not deleted: %v", h.schtasks)
+		}
+	})
+	t.Run("command line over the schtasks limit", func(t *testing.T) {
+		h, w := winOutsideConsole(t)
+		h.run[RunValueName] = `C:\` + strings.Repeat("x", 300) + `\silo-agentw.exe start`
+		if err := w.Restart(context.Background(), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "261") {
+			t.Fatalf("got %v", err)
+		}
+		if len(h.schtasks) != 0 {
+			t.Fatalf("%v", h.schtasks)
+		}
+	})
 }
 
 // ---- caveats found in the autostart review ----

@@ -48,11 +48,7 @@ func cmdService(e *env, args []string) error {
 			}
 		}
 	}
-	spec := service.Spec{Exe: exe, SetEnv: *setEnv, Socket: cfg.SocketPath, Pipe: cfg.PipeName}
-	if def, err := config.DefaultDir(); err != nil || filepath.Clean(def) != filepath.Clean(e.dir) {
-		spec.Home = e.dir
-	}
-	mgr, err := serviceManager(spec)
+	mgr, err := serviceManager(serviceSpec(e, exe, cfg, *setEnv))
 	if err != nil {
 		return err
 	}
@@ -73,6 +69,15 @@ func cmdService(e *env, args []string) error {
 	default:
 		return mgr.Status(ctx, e.stdout)
 	}
+}
+
+// serviceSpec is what the login service runs for this config directory.
+func serviceSpec(e *env, exe string, cfg config.Config, setEnv bool) service.Spec {
+	spec := service.Spec{Exe: exe, SetEnv: setEnv, Socket: cfg.SocketPath, Pipe: cfg.PipeName}
+	if def, err := config.DefaultDir(); err != nil || filepath.Clean(def) != filepath.Clean(e.dir) {
+		spec.Home = e.dir
+	}
+	return spec
 }
 
 var errNotInstalled = errors.New("the agent is not set up to start at login, so there is nothing to restart: " +

@@ -212,6 +212,7 @@ func cmdStart(e *env, args []string) error {
 	}
 	log := newLogger(w, *level, *format)
 	log.Info("silo-agent starting", "version", version, "desktop", cfg.Name, "pid", os.Getpid())
+	cleanupOldBinariesInBackground() // Windows: binaries an update renamed to *.old
 	id, backend, _, err := e.loadIdentity(cfg, false, log)
 	if err != nil {
 		log.Error("cannot load identity", "err", err)
