@@ -62,7 +62,7 @@ struct IncomingRelayUpdateTests {
         let u = RelayUpdate(relay: newRelay, reply: .init(endpoints: ["http://100.9.9.9:7465"], relay: true))
         let r = try f.processor.handle(userInfo: f.userInfo(f.relayUpdate(u)))
         guard case let .relayChanged(d, previous) = r else { Issue.record("\(r)"); return }
-        #expect(previous == "https://relay.example.dev")
+        #expect(previous == ["https://relay.example.dev"])
         #expect(d.relay == newRelay && d.endpoints == ["http://100.9.9.9:7465"])
         #expect(d.grant == nil, "the grant was for the previous relay")
         #expect(d.relayUpdatedAt == f.now && d.isRelayChangePending)
@@ -70,14 +70,14 @@ struct IncomingRelayUpdateTests {
         // Old grants are revoked at the previous relay by the app (the extension doesn't call relays).
         let q = f.pendingRevocations()
         #expect(q.count == 1 && q.first?.relay == "https://relay.example.dev")
-        #expect(q.first?.desktop == f.desktop.deviceID && q.first?.before == f.now)
+        #expect(q.first?.desktop == f.desktop.deviceID && q.first?.before == f.now + 1, "§6.5: before = now + 1")
     }
 
     @Test func absentRelayMeansNone() throws {
         let f = try Fixture()
         let r = try f.processor.handle(envelope: f.relayUpdate(RelayUpdate(relay: nil, reply: .init(endpoints: [], relay: false))))
         guard case let .relayChanged(d, previous) = r else { Issue.record("\(r)"); return }
-        #expect(previous == "https://relay.example.dev" && d.relay == nil)
+        #expect(previous == ["https://relay.example.dev"] && d.relay == nil)
         #expect(d.endpoints == ["http://100.101.102.103:7465"], "an empty list keeps the stored endpoints")
         #expect(f.storedDesktop?.relay == nil)
         #expect(f.pendingRevocations().map(\.relay) == ["https://relay.example.dev"])
@@ -92,14 +92,15 @@ struct IncomingRelayUpdateTests {
         #expect(f.pendingRevocations().isEmpty)
     }
 
-    @Test func unconfirmedDesktopIsRejected() throws {
+    /// §6.8: kept until the pairing is confirmed (see HeldRelayUpdateTests), not applied.
+    @Test func unconfirmedDesktopIsNotAppliedYet() throws {
         let f = try Fixture()
         var d = f.desktopRecord
         d.confirmed = false
         d.pairedAt = Date(timeIntervalSince1970: TimeInterval(f.now))
         try f.container.desktops.save([d])
-        #expect(throws: IncomingError.unconfirmedDesktop) {
-            try f.processor.handle(envelope: f.relayUpdate(RelayUpdate(relay: newRelay, reply: nil)))
+        guard case .relayUpdateHeld = try f.processor.handle(envelope: f.relayUpdate(RelayUpdate(relay: newRelay, reply: nil))) else {
+            Issue.record("expected held"); return
         }
         #expect(f.storedDesktop?.relay == "https://relay.example.dev")
     }

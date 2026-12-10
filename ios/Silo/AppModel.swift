@@ -253,6 +253,9 @@ final class AppModel {
 
     private func relaySyncOnce(forceRegister: Bool) async {
         guard let manager = relayManager else { return }
+        // §6.8: a relay_update kept for a pairing that has been confirmed since (the
+        // extension kept it just after the app confirmed): apply it, then the normal flow.
+        if !container.applyHeldRelayUpdates().isEmpty { refresh() }
         await deliverPendingUnpairs()
         await manager.flushRevocations()
         let result = await manager.sync(desktops: container.desktops.load(), token: token, forceRegister: forceRegister)
@@ -269,9 +272,11 @@ final class AppModel {
         for d in container.desktops.load() where d.isConfirmed && d.isRelayChangePending && !granted.contains(d.id) {
             if await sendUpdate(to: d) { clearRelayChangePending(d.id) }
         }
-        // §4.1.1: desktops paired before this app knew about actions learn its
-        // features once; retried on later activations until delivered.
-        for d in container.desktops.load() where d.needsFeatureAnnouncement {
+        // §4.1.1: desktops learn this app's features, and are told again every few
+        // days (an agent upgraded since may have ignored them); retried on later
+        // activations until delivered.
+        let told = Date()
+        for d in container.desktops.load() where d.needsFeatureAnnouncement(now: told) {
             _ = await sendUpdate(to: d)
         }
         // §4.6 step 3 / §6.5: unregister from relays no desktop uses any more.
@@ -285,8 +290,14 @@ final class AppModel {
         refresh()
     }
 
+    /// The primary relay's cached `/v1/info`.
     func relayInfo(for d: DesktopRecord) -> RelayInfo? {
-        d.relay.flatMap { relayManager?.record(for: $0)?.info }
+        d.relay.flatMap { relayInfo(relay: $0) }
+    }
+
+    /// One relay's cached `/v1/info` (primary or backup, §6.8).
+    func relayInfo(relay: String) -> RelayInfo? {
+        relayManager?.record(for: relay)?.info
     }
 
     /// From the app delegate: a background push with `silo_claim.nonce`.
@@ -304,9 +315,11 @@ final class AppModel {
 
     func canNotify(_ info: RelayInfo) -> Bool { info.canNotify(topic: Bundle.main.bundleIdentifier ?? "") }
 
+    /// Refreshes `/v1/info` of every relay of the desktop (§6.8).
     func refreshRelayInfo(for d: DesktopRecord) async {
-        guard let url = d.relayURL, let manager = relayManager else { return }
-        _ = await manager.refreshInfo(relay: url)
+        guard let manager = relayManager, !d.relayURLs.isEmpty else { return }
+        // One at a time: the manager's state file is read-modify-write.
+        for url in d.relayURLs { _ = await manager.refreshInfo(relay: url) }
         refresh()
     }
 
@@ -336,12 +349,17 @@ final class AppModel {
             case let .pairing(d, status):
                 refresh()
                 banner = status == .paired ? String(localized: "Paired with \(d.name).") : PairingOutcome.declined.message
+                // §6.8: a relay_update that overtook the pair_ack was applied on confirmation.
+                if status == .paired, d.isRelayChangePending { Task { await relaySync() } }
                 return nil
             case let .revoked(d):
                 desktopUnpairedUs(d)
                 return nil
             case let .relayChanged(d, _):
                 desktopChangedRelay(d)
+                return nil
+            case .relayUpdateHeld:
+                refresh() // applied when the pairing is confirmed (§6.8)
                 return nil
             }
         } catch {
@@ -508,8 +526,11 @@ final class AppModel {
             }
             relayWarnings[invite.id] = relay.warning?.message
             refresh()
-            if outcome == .confirmed || outcome == .awaitingAck, relay.warning == .registrationFailed(.tokenInUse) {
-                Task { await relaySync() } // reclaim a token held by an old install
+            // §6.8: a relay_update that arrived before the confirmation was applied with it;
+            // the relay-change flow (registration at every relay, grant, phone_update) follows.
+            let moved = container.desktops.load().first { $0.id == invite.id }.map { $0.isConfirmed && $0.isRelayChangePending } ?? false
+            if moved || (outcome == .confirmed || outcome == .awaitingAck) && relay.warning == .registrationFailed(.tokenInUse) {
+                Task { await relaySync() } // also reclaims a token held by an old install
             }
             return PairResult(outcome: outcome, relayWarning: relay.warning)
         } catch {
@@ -521,7 +542,7 @@ final class AppModel {
 
     /// §4.5 phone-initiated unpair: forget the desktop and its requests now, keep a
     /// tombstone to deliver `pair_revoke` (retried for 7 days), and revoke its grant
-    /// at the relay (§6.5, queued if offline).
+    /// at every relay it uses (§6.5, §6.8; queued if offline).
     /// Then unregisters from relays no desktop uses any more (§6.5).
     func unpair(_ d: DesktopRecord) {
         unpairLocally(d)
@@ -591,9 +612,11 @@ final class AppModel {
         Task { await relaySync() }
     }
 
-    /// §4.6: the desktop moved to another relay (applied by the processor, the
-    /// previous relay's grant revocation queued). Register / grant / `phone_update`
-    /// and the cleanup of the previous relay happen in `relaySync`.
+    /// §4.6 / §6.8: the desktop moved to another relay or changed its backups
+    /// (applied by the processor; revocations at relays that left the list are
+    /// queued). Registration at every relay of the list, the grant, the
+    /// `phone_update` and the cleanup of relays no desktop uses any more happen in
+    /// `relaySync`.
     func desktopChangedRelay(_ d: DesktopRecord) {
         relayWarnings[d.id] = nil
         refresh()

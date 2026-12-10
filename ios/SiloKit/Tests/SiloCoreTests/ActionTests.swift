@@ -117,31 +117,63 @@ struct ActionTests {
         for body in [try JSONEncoder.silo.encode(PhoneUpdate(phone: phone, keys: [])),
                      try JSONEncoder.silo.encode(PairConfirm(secret: B64(Data([1])), phone: phone, keys: []))] {
             let obj = try JSONSerialization.jsonObject(with: body) as! [String: Any]
-            #expect(obj["features"] as? [String] == ["action"])
+            #expect(obj["features"] as? [String] == ["action", "relays"])
         }
-        #expect(PhoneFeature.supported == ["action"])
+        #expect(PhoneFeature.supported == ["action", "relays"])
     }
 }
 
 @Suite("Feature announcement")
 struct FeatureAnnouncementTests {
-    @Test func desktopsPairedBeforeTheUpdateAreToldOnce() throws {
+    @Test func desktopsPairedBeforeTheUpdateAreTold() throws {
+        let f = try Fixture()
+        let now = Date()
+        var d = try #require(f.container.desktops.load().first)
+        #expect(d.needsFeatureAnnouncement(now: now), "paired by an older app: not told yet")
+        f.container.markFeaturesAnnounced(desktopID: d.id, now: now)
+        d = try #require(f.container.desktops.load().first)
+        #expect(!d.needsFeatureAnnouncement(now: now))
+        #expect(d.announcedFeatures == PhoneFeature.supported)
+        #expect(d.featuresAnnouncedAt == now)
+    }
+
+    /// The desktop may have been told by an agent that dropped the features (or
+    /// predates them) and been upgraded since: tell it again now and then.
+    @Test func desktopsAreToldAgainAfterThreeDays() throws {
+        let f = try Fixture()
+        let told = Date()
+        let id = try #require(f.container.desktops.load().first).id
+        f.container.markFeaturesAnnounced(desktopID: id, now: told)
+        var d = try #require(f.container.desktops.load().first)
+        #expect(!d.needsFeatureAnnouncement(now: told.addingTimeInterval(3 * 86_400 - 1)))
+        #expect(d.needsFeatureAnnouncement(now: told.addingTimeInterval(3 * 86_400)))
+        // Delivering again restarts the period, even with the same features.
+        let later = told.addingTimeInterval(3 * 86_400)
+        f.container.markFeaturesAnnounced(desktopID: id, now: later)
+        d = try #require(f.container.desktops.load().first)
+        #expect(d.featuresAnnouncedAt == later)
+        #expect(!d.needsFeatureAnnouncement(now: later))
+    }
+
+    /// Records from builds that stored the features but not when they were sent.
+    @Test func recordsWithoutAnAnnouncementTimeAreTold() throws {
         let f = try Fixture()
         var d = try #require(f.container.desktops.load().first)
-        #expect(d.needsFeatureAnnouncement, "paired by an older app: not told yet")
-        f.container.markFeaturesAnnounced(desktopID: d.id)
-        d = try #require(f.container.desktops.load().first)
-        #expect(!d.needsFeatureAnnouncement)
-        #expect(d.announcedFeatures == PhoneFeature.supported)
+        d.announcedFeatures = PhoneFeature.supported
+        d.featuresAnnouncedAt = nil
+        #expect(d.needsFeatureAnnouncement(now: Date()))
     }
 
     @Test func newPairingsAnnounceInPairConfirm() throws {
         let f = try Fixture()
         let invite = PairingInvite(id: f.desktop.deviceID, name: "m", os: nil, kem: B64(f.desktop.kemPublicKey),
                                    sig: B64(f.desktop.signingPublicKey), endpoints: [], relay: nil, secret: B64(Data(count: 16)), exp: f.now + 60)
-        var d = DesktopRecord(invite: invite, pairedAt: Date())
-        #expect(!d.needsFeatureAnnouncement, "unconfirmed, and pair_confirm carries the features")
+        let paired = Date()
+        var d = DesktopRecord(invite: invite, pairedAt: paired)
+        #expect(!d.needsFeatureAnnouncement(now: paired), "unconfirmed, and pair_confirm carries the features")
         d.confirmed = true
-        #expect(!d.needsFeatureAnnouncement)
+        #expect(!d.needsFeatureAnnouncement(now: paired))
+        #expect(d.featuresAnnouncedAt == paired)
+        #expect(d.needsFeatureAnnouncement(now: paired.addingTimeInterval(3 * 86_400)))
     }
 }

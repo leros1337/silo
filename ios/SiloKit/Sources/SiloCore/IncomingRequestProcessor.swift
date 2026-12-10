@@ -26,9 +26,13 @@ public enum IncomingResult: Sendable {
     case pairing(DesktopRecord, PairAck.Status)
     /// §4.5 `pair_revoke` from the desktop: it was removed (the app shows a banner).
     case revoked(DesktopRecord)
-    /// §4.6 `relay_update`: the desktop record after applying it, and the relay it left
-    /// (nil if it had none). The app registers / grants / sends `phone_update` next.
-    case relayChanged(DesktopRecord, previousRelay: String?)
+    /// §4.6 `relay_update`: the desktop record after applying it, and its relays
+    /// before (primary first; empty if it had none). The app registers / grants /
+    /// sends `phone_update` next.
+    case relayChanged(DesktopRecord, previousRelays: [String])
+    /// §6.8: a valid `relay_update` from a desktop whose pairing isn't confirmed yet
+    /// (it overtook the `pair_ack`): kept, and applied once the pairing is confirmed.
+    case relayUpdateHeld(DesktopRecord)
 }
 
 /// Fetches a sealed envelope for a notice from a target (DeliveryClient.fetch in production).
@@ -104,7 +108,9 @@ public struct IncomingRequestProcessor: Sendable {
         var updated = desktop
         switch ack.status {
         case .paired:
-            container.markConfirmed(desktopID: desktop.id)
+            // Also applies a relay_update that arrived first (§6.8).
+            container.markConfirmed(desktopID: desktop.id, now: Date(timeIntervalSince1970: TimeInterval(now())))
+            updated = container.desktops.load().first { $0.id == desktop.id } ?? updated
             updated.confirmed = true
         case .declined:
             container.removeDesktop(id: desktop.id)
@@ -114,7 +120,7 @@ public struct IncomingRequestProcessor: Sendable {
 
     /// §4.5: the desktop unpaired this phone. Verified like any envelope from a
     /// currently paired desktop; then forget it and its requests, and queue the
-    /// grant revocation at its relay for the app (the extension doesn't call relays).
+    /// grant revocation at each of its relays for the app (the extension doesn't call relays).
     func processPairRevoke(_ env: Envelope) throws(IncomingError) -> IncomingResult {
         guard let desktop = currentDesktops.first(where: { $0.id == env.from }), let peer = try? desktop.peer() else {
             throw .unknownDesktop
@@ -123,47 +129,56 @@ public struct IncomingRequestProcessor: Sendable {
         do { plaintext = try EnvelopeCrypto.open(env, as: identity, from: peer, now: now(), replay: replay) } catch { throw .envelope(error) }
         guard (try? JSONDecoder().decode(PairRevoke.self, from: plaintext)) != nil else { throw .badRequest }
         container.removeDesktop(id: desktop.id)
-        if let relay = desktop.relay {
-            RelayManager.enqueueRevocation(container: container, relay: relay, desktop: desktop.id, before: now())
+        let t = now()
+        for relay in desktop.relays {
+            RelayManager.enqueueRevocation(container: container, relay: relay, desktop: desktop.id, before: t + 1)
         }
         return .revoked(desktop)
     }
 
-    /// §4.6: the desktop moved to another relay (or stopped using one). Accepted only
-    /// from a confirmed, paired desktop, verified like any envelope, and only if its
-    /// `ts` is newer than the last applied `relay_update` (else `.staleRelayUpdate`).
-    /// Stores the new relay, the new endpoints (when given) and drops the grant; the
-    /// grant revocation at the previous relay is queued. Only file changes: the app
-    /// does the relay work and the `phone_update` (the extension doesn't call relays).
+    /// §4.6: the desktop moved to another relay (or stopped using one), or changed
+    /// its backup relays (§6.8). Accepted only from a paired desktop, verified like
+    /// any envelope, and only if its `ts` is newer than the last applied (or kept)
+    /// `relay_update` (else `.staleRelayUpdate`). From a desktop whose pairing isn't
+    /// confirmed yet it is kept (newest only) and applied on confirmation (§6.8). `relays` is checked as in
+    /// §6.8 (`.badRequest` otherwise); absent, it is `[relay]` (or none).
+    /// Stores the new relay list, the new endpoints (when given) and drops the
+    /// grant; grant revocations at relays that left the list are queued. Only file
+    /// changes: the app does the relay work and the `phone_update` (the extension
+    /// doesn't call relays).
     func processRelayUpdate(_ env: Envelope) throws(IncomingError) -> IncomingResult {
         guard let desktop = currentDesktops.first(where: { $0.id == env.from }), let peer = try? desktop.peer() else {
             throw .unknownDesktop
         }
-        guard desktop.isConfirmed else { throw .unconfirmedDesktop }
         let t = now()
         let plaintext: Data
         do { plaintext = try EnvelopeCrypto.open(env, as: identity, from: peer, now: t, replay: replay) } catch { throw .envelope(error) }
-        guard let update = try? JSONDecoder().decode(RelayUpdate.self, from: plaintext) else { throw .badRequest }
-        // Same rule as the relay in the pairing link (§5).
-        if let relay = update.relay {
-            guard let u = URL(string: relay), u.scheme == "https", u.host?.isEmpty == false else { throw .badRequest }
-        }
+        guard let update = try? JSONDecoder().decode(RelayUpdate.self, from: plaintext),
+              let relays = try? update.list() // https with a host, as in the pairing link (§5); §6.8 list rules
+        else { throw .badRequest }
         guard env.ts > desktop.relayUpdatedAt ?? 0 else { throw .staleRelayUpdate }
 
-        var updated = desktop
-        updated.relay = update.relay
-        if let endpoints = update.reply?.endpoints, !endpoints.isEmpty { updated.endpoints = endpoints }
-        updated.grant = nil
-        updated.relayUpdatedAt = env.ts
-        updated.relayChangePending = true
-        do { try container.replaceDesktop(updated) } catch { throw .badRequest }
-
-        let previous = desktop.relay
-        if let previous, previous.isEmpty == false,
-           update.relay.map({ RelayManager.key($0) != RelayManager.key(previous) }) ?? true {
-            RelayManager.enqueueRevocation(container: container, relay: previous, desktop: desktop.id, before: t)
+        guard desktop.isConfirmed else {
+            // §6.8: it overtook the pair_ack. Keep the newest; applied on confirmation.
+            if let held = container.heldRelayUpdate(desktopID: desktop.id), env.ts <= held.ts { throw .staleRelayUpdate }
+            do {
+                try container.holdRelayUpdate(HeldRelayUpdate(relays: relays, endpoints: update.reply?.endpoints, ts: env.ts),
+                                              desktopID: desktop.id)
+            } catch { throw .badRequest }
+            // The pairing may have been confirmed meanwhile (the app got the direct 200
+            // after this was read as unconfirmed): then apply it now, not on a later pair_ack.
+            if let applied = container.applyHeldRelayUpdate(desktopID: desktop.id, now: Date(timeIntervalSince1970: TimeInterval(t))) {
+                return .relayChanged(applied, previousRelays: desktop.relays)
+            }
+            return .relayUpdateHeld(desktop)
         }
-        return .relayChanged(updated, previousRelay: previous)
+
+        let updated: DesktopRecord
+        do {
+            updated = try container.applyRelayUpdate(to: desktop, relays: relays, endpoints: update.reply?.endpoints,
+                                                     ts: env.ts, revokeBefore: t + 1) // §6.5: before = now + 1
+        } catch { throw .badRequest }
+        return .relayChanged(updated, previousRelays: desktop.relays)
     }
 
     public func process(envelope env: Envelope) throws(IncomingError) -> PendingRequest {
@@ -188,8 +203,8 @@ public struct IncomingRequestProcessor: Sendable {
     /// Where to fetch from. The notice is unauthenticated, so its endpoints are
     /// filtered to Tailscale addresses (100.64.0.0/10, fd7a:115c:a1e0::/48),
     /// `*.ts.net` names and hosts already stored for this desktop; without usable
-    /// endpoints the stored ones are used. The relay URL never comes from the
-    /// notice: it is the user override or the desktop's relay from pairing.
+    /// endpoints the stored ones are used. Relay URLs never come from the notice:
+    /// they are the desktop's stored relays (pairing / `relay_update`), in order.
     public func fetchTarget(for notice: FetchNotice) throws(IncomingError) -> DeliveryTarget {
         guard notice.v == 1, notice.to == identity.deviceID, FetchNotice.isSafeID(notice.id) else { throw .noticeMismatch }
         guard let desktop = currentDesktops.first(where: { $0.id == notice.from }) else { throw .unknownDesktop }
@@ -200,8 +215,7 @@ public struct IncomingRequestProcessor: Sendable {
             return storedHosts.contains(host) || TailscaleAddress.matches(host: host) ? u : nil
         }
         if endpoints.isEmpty { endpoints = desktop.endpoints.compactMap(URL.init(string:)) }
-        let relay = notice.relay == true ? desktop.relayURL : nil
-        return DeliveryTarget(endpoints: endpoints, relay: relay, desktopID: desktop.id)
+        return DeliveryTarget(endpoints: endpoints, relays: notice.relay == true ? desktop.relayURLs : [], desktopID: desktop.id)
     }
 
     /// Fetches the envelope named by the notice and processes it exactly like an

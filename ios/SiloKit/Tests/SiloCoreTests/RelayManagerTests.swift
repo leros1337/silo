@@ -202,7 +202,7 @@ struct RelayManagerTests {
         let m = f.manager
         let online = f.desktop("on", relay: f.a)
         await m.unpaired(online)
-        #expect(f.relays.calls(f.a) == [.revoke(desktop: online.id, before: f.clock.now)])
+        #expect(f.relays.calls(f.a) == [.revoke(desktop: online.id, before: f.clock.now + 1)], "§6.5: before = now + 1")
 
         f.relays.set(f.b) { $0.revokeError = .unreachable }
         let offline = f.desktop("off", relay: f.b)
@@ -215,7 +215,7 @@ struct RelayManagerTests {
         f.relays.set(f.b) { $0.revokeError = nil }
         await m.flushRevocations()
         #expect(m.pendingRevocations.isEmpty)
-        #expect(f.relays.calls(f.b).last == .revoke(desktop: offline.id, before: t0), "keeps the original unpair time")
+        #expect(f.relays.calls(f.b).last == .revoke(desktop: offline.id, before: t0 + 1), "keeps the original unpair time")
 
         // Permanent rejections are dropped instead of retried forever.
         f.relays.set(f.b) { $0.revokeError = .http(404) }

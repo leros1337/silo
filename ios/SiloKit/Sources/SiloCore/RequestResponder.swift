@@ -71,16 +71,15 @@ public struct RequestResponder: Sendable {
         return try EnvelopeCrypto.seal(JSONEncoder.silo.encode(r), kind: .signResponse, id: p.id, from: identity, to: peer, now: now)
     }
 
-    /// §6.2: `reply.endpoints` in order, then the relay if `reply.relay`.
-    /// Without a reply block, the endpoints and relay stored at pairing are used.
-    /// A user relay override replaces the desktop's relay URL.
+    /// §6.2: `reply.endpoints` in order, then, if `reply.relay`, the desktop's
+    /// relays in order (§6.8). Without a reply block, the stored endpoints and
+    /// relays are used. Relay URLs always come from the stored record.
     public func target(for p: PendingRequest) throws -> DeliveryTarget {
         let d = try desktop(for: p)
         let endpoints = (p.request.reply?.endpoints ?? d.endpoints)
             .filter { PairingInvite.isDesktopEndpoint($0) }
             .compactMap(URL.init(string:))
         let useRelay = p.request.reply?.relay ?? true
-        let relay = useRelay ? d.relayURL : nil
-        return DeliveryTarget(endpoints: endpoints, relay: relay, desktopID: d.id)
+        return DeliveryTarget(endpoints: endpoints, relays: useRelay ? d.relayURLs : [], desktopID: d.id)
     }
 }

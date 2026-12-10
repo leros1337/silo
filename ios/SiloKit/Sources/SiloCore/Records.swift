@@ -11,10 +11,15 @@ public struct DesktopRecord: Codable, Hashable, Sendable, Identifiable {
     public var kem: Data
     public var sig: Data
     public var endpoints: [String]
-    /// Relay URL from the pairing QR (§5). The relay is the desktop's choice (§6.4):
-    /// the phone never overrides it, and never takes one from a push notice (§6.3).
+    /// The primary relay: from the pairing QR (§5) or a `relay_update` (§4.6). The
+    /// relay is the desktop's choice (§6.4): the phone never overrides it, and never
+    /// takes one from a push notice (§6.3).
     /// Records written by older builds may carry a `relayOverride` key; it is ignored.
     public var relay: String?
+    /// §6.8 backup relays after the primary, in order (at most two); from an
+    /// authenticated `relay_update` only. Absent in records from older builds and
+    /// when there are none, so older builds still read `relay` as the primary.
+    public var backupRelays: [String]?
     public var pairedAt: Date
     /// The push grant last handed to this desktop (§6.5); nil = it cannot wake the phone.
     public var grant: Grant?
@@ -31,17 +36,38 @@ public struct DesktopRecord: Codable, Hashable, Sendable, Identifiable {
     /// `pair_confirm` or a delivered `phone_update`. Absent in records from older
     /// builds: those desktops get one `phone_update` (§4.1.1 compatibility).
     public var announcedFeatures: [String]?
+    /// When `announcedFeatures` last reached the desktop. Absent in older records.
+    public var featuresAnnouncedAt: Date?
+
+    /// How often a desktop is told the features again (§4.1.1): one that was told
+    /// while running an agent that ignored them learns them after its upgrade.
+    public static let featureReannounceInterval: TimeInterval = 3 * 86_400
 
     public var isConfirmed: Bool { confirmed ?? true }
-    /// A confirmed desktop that doesn't know this app's current features yet.
-    public var needsFeatureAnnouncement: Bool { isConfirmed && (announcedFeatures ?? []) != PhoneFeature.supported }
+    /// A confirmed desktop that doesn't know this app's current features yet, or
+    /// was last told them `featureReannounceInterval` or longer ago.
+    public func needsFeatureAnnouncement(now: Date) -> Bool {
+        guard isConfirmed else { return false }
+        guard (announcedFeatures ?? []) == PhoneFeature.supported, let at = featuresAnnouncedAt else { return true }
+        return now.timeIntervalSince(at) >= Self.featureReannounceInterval
+    }
     public var isRelayChangePending: Bool { relayChangePending ?? false }
     /// §5 fingerprint of the desktop's signing key, e.g. `6020-0D67-F930-6555`.
     public var fingerprint: String { PairingCodes.fingerprint(signingPublicKey: sig) }
     /// "New" badge: paired within the last 7 days (§4.1).
     public func isNew(now: Date = Date()) -> Bool { now.timeIntervalSince(pairedAt) < 7 * 86_400 }
 
+    /// The primary relay URL.
     public var relayURL: URL? { relay.flatMap(URL.init(string:)) }
+    /// Every relay of this desktop, primary first (§6.8); empty = none.
+    public var relays: [String] { relay.map { [$0] + (backupRelays ?? []) } ?? [] }
+    public var relayURLs: [URL] { relays.compactMap(URL.init(string:)) }
+
+    /// Stores a relay list (primary first; empty = no relay).
+    public mutating func setRelays(_ list: [String]) {
+        relay = list.first
+        backupRelays = list.count > 1 ? Array(list.dropFirst()) : nil
+    }
 
     public init(id: String, name: String, os: String?, kem: Data, sig: Data, endpoints: [String], relay: String?, pairedAt: Date) {
         self.id = id; self.name = name; self.os = os; self.kem = kem; self.sig = sig
@@ -54,6 +80,7 @@ public struct DesktopRecord: Codable, Hashable, Sendable, Identifiable {
                   endpoints: invite.endpoints, relay: invite.relay, pairedAt: pairedAt)
         confirmed = false
         announcedFeatures = PhoneFeature.supported // carried by the pair_confirm
+        featuresAnnouncedAt = pairedAt
     }
 
     public func peer() throws -> Peer {

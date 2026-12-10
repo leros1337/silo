@@ -16,7 +16,7 @@ public enum DirectStatus: Sendable, Equatable {
     case noEndpoints
 }
 
-/// Whether the desktop holds its WebSocket at its relay (v1.1
+/// Whether the desktop holds its WebSocket at a relay (v1.1
 /// `GET /v1/relay/{desktopId}/status`).
 public enum RelayPresence: Sendable, Equatable {
     case connected
@@ -29,15 +29,43 @@ public enum RelayPresence: Sendable, Equatable {
     case noRelay
 }
 
+/// The desktop's presence at one of its relays.
+public struct RelayPresenceAt: Sendable, Equatable {
+    public var url: URL
+    public var presence: RelayPresence
+
+    public init(url: URL, presence: RelayPresence) { self.url = url; self.presence = presence }
+}
+
+extension RelayPresence {
+    /// One answer for several relays (§6.8): connected if any relay says so; not
+    /// connected only if every relay that answers its health check says not
+    /// connected; relay down if none answers; unknown otherwise; no relay for none.
+    public static func summary(_ all: [RelayPresence]) -> RelayPresence {
+        guard !all.isEmpty else { return .noRelay }
+        if all.contains(.connected) { return .connected }
+        let healthy = all.filter { $0 != .relayDown && $0 != .noRelay }
+        if healthy.isEmpty { return .relayDown }
+        return healthy.allSatisfy { $0 == .notConnected } ? .notConnected : .unknown
+    }
+}
+
 public struct DesktopConnection: Sendable, Equatable {
     public var direct: DirectStatus
     /// The endpoint that answered is a Tailscale address.
     public var viaTailnet: Bool
-    public var relay: RelayPresence
+    /// Presence at each of the desktop's relays, primary first (§6.8); empty = none.
+    public var relays: [RelayPresenceAt]
 
-    public init(direct: DirectStatus, viaTailnet: Bool, relay: RelayPresence) {
-        self.direct = direct; self.viaTailnet = viaTailnet; self.relay = relay
+    public init(direct: DirectStatus, viaTailnet: Bool, relays: [RelayPresenceAt]) {
+        self.direct = direct; self.viaTailnet = viaTailnet; self.relays = relays
     }
+
+    /// Summary over every relay (`RelayPresence.summary`).
+    public var relay: RelayPresence { .summary(relays.map(\.presence)) }
+
+    /// At least one of its relays answers `GET /v1/health`.
+    public var hasReachableRelay: Bool { relays.contains { $0.presence != .relayDown && $0.presence != .noRelay } }
 
     public var isReachableDirectly: Bool {
         if case .reachable = direct { return true }
@@ -56,7 +84,7 @@ public struct RelayHealth: Sendable, Equatable, Identifiable {
 /// One round of checks: the indicator and the details sheet show it.
 public struct ConnectionSnapshot: Sendable, Equatable {
     public var network: NetworkKind
-    /// Every relay a confirmed desktop uses, in first-use order.
+    /// Every relay a confirmed desktop uses (primaries and backups), in first-use order.
     public var relays: [RelayHealth]
     /// Confirmed desktops by id.
     public var desktops: [String: DesktopConnection]
@@ -66,8 +94,13 @@ public struct ConnectionSnapshot: Sendable, Equatable {
         self.network = network; self.relays = relays; self.desktops = desktops; self.checkedAt = checkedAt
     }
 
-    /// Every relay in use answers `GET /v1/health`.
-    public var relaysConnected: Bool { !relays.isEmpty && relays.allSatisfy(\.reachable) }
+    /// The cloud (§6.8): every confirmed desktop that uses relays reaches at least
+    /// one of them (`GET /v1/health`), so a dead backup alone doesn't count. False
+    /// when no desktop uses a relay.
+    public var relaysConnected: Bool {
+        let using = desktops.values.filter { !$0.relays.isEmpty }
+        return !using.isEmpty && using.allSatisfy(\.hasReachableRelay)
+    }
 }
 
 /// The network calls behind a check; `ConnectionProbe.live` in the app, fakes in tests.
@@ -103,17 +136,18 @@ public struct ConnectionProbe: Sendable {
 
 public enum ConnectionChecker {
     /// Checks confirmed desktops: each one's endpoints in order (desktops in
-    /// parallel), each relay in use once, and each desktop's presence at its
-    /// relay when that relay answers. Offline, nothing is sent.
+    /// parallel), each relay in use once (primaries and backups, §6.8), and each
+    /// desktop's presence at each of its relays that answers. Offline, nothing is sent.
     public static func check(desktops all: [DesktopRecord], network: NetworkKind, probe: ConnectionProbe,
                              at: Date = Date()) async -> ConnectionSnapshot {
         let desktops = all.filter(\.isConfirmed)
         var relayOrder: [String] = []
         var relayURLs: [String: URL] = [:]
         for d in desktops {
-            guard let raw = d.relay, !raw.isEmpty, let url = URL(string: RelayManager.key(raw)) else { continue }
-            let key = RelayManager.key(raw)
-            if relayURLs[key] == nil { relayOrder.append(key); relayURLs[key] = url }
+            for key in relayKeys(d) where relayURLs[key] == nil {
+                guard let url = URL(string: key) else { continue }
+                relayOrder.append(key); relayURLs[key] = url
+            }
         }
         let online = network != .offline
 
@@ -128,11 +162,9 @@ public enum ConnectionChecker {
         var result: [String: DesktopConnection] = [:]
         await withTaskGroup(of: (String, DesktopConnection).self) { group in
             for d in desktops {
-                let relayKey = d.relay.flatMap { $0.isEmpty ? nil : RelayManager.key($0) }
-                let relay = relayKey.flatMap { relayURLs[$0] }
-                let up = relayKey.flatMap { relayUp[$0] } ?? false
+                let relays = relayKeys(d).compactMap { key in relayURLs[key].map { ($0, relayUp[key] ?? false) } }
                 group.addTask {
-                    (d.id, await check(d, relay: relay, relayUp: up, online: online, probe: probe))
+                    (d.id, await check(d, relays: relays, online: online, probe: probe))
                 }
             }
             for await (id, c) in group { result[id] = c }
@@ -141,7 +173,13 @@ public enum ConnectionChecker {
         return ConnectionSnapshot(network: network, relays: relays, desktops: result, checkedAt: at)
     }
 
-    private static func check(_ d: DesktopRecord, relay: URL?, relayUp: Bool, online: Bool,
+    /// The desktop's relays as keys, primary first, without duplicates.
+    private static func relayKeys(_ d: DesktopRecord) -> [String] {
+        var seen: Set<String> = []
+        return d.relays.filter { !$0.isEmpty }.map(RelayManager.key).filter { seen.insert($0).inserted }
+    }
+
+    private static func check(_ d: DesktopRecord, relays: [(url: URL, up: Bool)], online: Bool,
                               probe: ConnectionProbe) async -> DesktopConnection {
         let endpoints = d.endpoints.filter { PairingInvite.isDesktopEndpoint($0) }.compactMap(URL.init(string:))
         var direct: DirectStatus = endpoints.isEmpty ? .noEndpoints : .unreachable
@@ -155,13 +193,11 @@ public enum ConnectionChecker {
                 }
             }
         }
-        let presence: RelayPresence
-        if let relay {
-            presence = relayUp ? await probe.desktopPresence(relay, d.id) : .relayDown
-        } else {
-            presence = .noRelay
+        var presences: [RelayPresenceAt] = []
+        for r in relays {
+            presences.append(RelayPresenceAt(url: r.url, presence: r.up ? await probe.desktopPresence(r.url, d.id) : .relayDown))
         }
-        return DesktopConnection(direct: direct, viaTailnet: viaTailnet, relay: presence)
+        return DesktopConnection(direct: direct, viaTailnet: viaTailnet, relays: presences)
     }
 }
 

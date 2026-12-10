@@ -35,8 +35,9 @@ public enum Pairing {
         DeliveryTarget(endpoints: invite.endpointURLs, relay: invite.relayURL, desktopID: invite.id)
     }
 
+    /// Stored endpoints, then every relay in order (§6.8).
     public static func target(desktop: DesktopRecord) -> DeliveryTarget {
         DeliveryTarget(endpoints: desktop.endpoints.compactMap(URL.init(string:)),
-                       relay: desktop.relayURL, desktopID: desktop.id)
+                       relays: desktop.relayURLs, desktopID: desktop.id)
     }
 }

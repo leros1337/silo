@@ -10,6 +10,7 @@ final class FakeProbes: Sendable {
         var healthy: [String: Duration] = [:]      // "endpoint|desktop" → latency
         var relaysUp: Set<String> = []
         var presence: [String: RelayPresence] = [:] // desktop id → answer
+        var presenceAt: [String: RelayPresence] = [:] // "relay|desktop" → answer (wins over `presence`)
         var calls: [String] = []
     }
     let state: Mutex<State>
@@ -25,7 +26,7 @@ final class FakeProbes: Sendable {
                 self.state.withLock { s in s.calls.append("relay \(url.absoluteString)"); return s.relaysUp.contains(url.absoluteString) }
             },
             desktopPresence: { relay, id in
-                self.state.withLock { s in s.calls.append("presence \(relay.absoluteString) \(id)"); return s.presence[id] ?? .unknown }
+                self.state.withLock { s in s.calls.append("presence \(relay.absoluteString) \(id)"); return s.presenceAt["\(relay.absoluteString)|\(id)"] ?? s.presence[id] ?? .unknown }
             })
     }
 }
