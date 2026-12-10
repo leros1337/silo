@@ -39,6 +39,9 @@ func TestDefaults(t *testing.T) {
 	if r := l.ClaimsPerPhone; r.Rate != 3 || r.Per.D() != time.Hour || r.Burst != 3 {
 		t.Fatalf("claims default %+v", r)
 	}
+	if r := l.StatusPerDevice; r.Rate != 60 || r.Per.D() != time.Minute || r.Burst != 60 {
+		t.Fatalf("status default %+v", r)
+	}
 	if c.Limits.MaxBody != 64<<10 {
 		t.Fatalf("max body %d", c.Limits.MaxBody)
 	}
@@ -194,9 +197,10 @@ func TestLoadKeyPEM(t *testing.T) {
 
 func TestEnvLimitOverrides(t *testing.T) {
 	env := map[string]string{
-		"RELAYD_LIMIT_UNAUTH_IP":    "off",
-		"RELAYD_LIMIT_PUSH_DESKTOP": "10/60/3",
-		"RELAYD_LIMIT_CLAIM_PHONE":  "5/3600",
+		"RELAYD_LIMIT_UNAUTH_IP":     "off",
+		"RELAYD_LIMIT_PUSH_DESKTOP":  "10/60/3",
+		"RELAYD_LIMIT_CLAIM_PHONE":   "5/3600",
+		"RELAYD_LIMIT_STATUS_DEVICE": "10/60",
 	}
 	c, err := Load("", func(k string) string { return env[k] })
 	if err != nil {
@@ -207,6 +211,9 @@ func TestEnvLimitOverrides(t *testing.T) {
 	}
 	if r := c.Limits.PushPerDesktop; r.Rate != 10 || r.Per.D() != time.Minute || r.Burst != 3 {
 		t.Fatalf("push: %+v", r)
+	}
+	if r := c.Limits.StatusPerDevice; r.Rate != 10 || r.Per.D() != time.Minute || r.Burst != 10 {
+		t.Fatalf("status: %+v", r)
 	}
 	if r := c.Limits.ClaimsPerPhone; r.Rate != 5 || r.Per.D() != time.Hour || r.Burst != 5 {
 		t.Fatalf("claim (burst defaults to count): %+v", r)

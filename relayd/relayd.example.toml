@@ -78,7 +78,7 @@ path = "/var/lib/relayd"
 # `burst`. rate = 0 disables a limit. Over a limit: 429 with Retry-After.
 # Env overrides use the Worker's format, e.g. RELAYD_LIMIT_PUSH_DESKTOP=120/3600/30
 # or RELAYD_LIMIT_UNAUTH_IP=off (names: PUSH_DESKTOP, PUSH_PHONE, REGISTER_IP,
-# CLAIM_PHONE, WS_DESKTOP, STASH_DESKTOP, UNAUTH_IP).
+# CLAIM_PHONE, WS_DESKTOP, STASH_DESKTOP, UNAUTH_IP, STATUS_DEVICE).
 [limits]
 max_body = 65536
 
@@ -101,6 +101,11 @@ burst = 20
 rate = 3
 per = "1h"
 burst = 3
+
+[limits.status_per_device]   # GET /v1/relay/{desktop}/status
+rate = 60
+per = "1m"
+burst = 60
 
 [limits.ws_connects_per_desktop]
 rate = 30

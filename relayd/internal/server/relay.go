@@ -103,6 +103,12 @@ func (h *hub) deliver(ctx context.Context, desktop string, body []byte) bool {
 	return c.Write(ctx, websocket.MessageText, body) == nil
 }
 
+func (h *hub) connected(desktop string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.conns[desktop] != nil
+}
+
 func (h *hub) closeAll() {
 	h.mu.Lock()
 	conns := h.conns
@@ -230,6 +236,26 @@ func (s *Server) relayPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+}
+
+// relayStatus is GET /v1/relay/{desktop}/status: whether the desktop's
+// WebSocket is attached. Any authenticated device may ask. Always answered
+// locally, whatever the push mode.
+func (s *Server) relayStatus(w http.ResponseWriter, r *http.Request) {
+	desktop := r.PathValue("desktop")
+	if !config.IsDeviceID(desktop) {
+		writeErr(w, errf(http.StatusNotFound, "not found"))
+		return
+	}
+	dev, _, herr := s.authenticate(r, nil)
+	if herr == nil {
+		herr = s.take(s.lim.status, dev)
+	}
+	if herr != nil {
+		writeErr(w, herr)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"connected": s.hub.connected(desktop)})
 }
 
 // stashPut is PUT /v1/relay/{desktop}/stash/{id}.

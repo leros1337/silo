@@ -42,10 +42,11 @@ func probeLimits() (config.Limits, relaytest.Limits) {
 		StashPerDesktop:    hourly(20),
 		UnauthPerIP:        hourly(500),
 		ClaimsPerPhone:     hourly(3),
+		StatusPerDevice:    config.Rule{Rate: 60, Per: config.Duration(time.Minute), Burst: 60},
 		MaxBody:            64 << 10,
 	}
 	return l, relaytest.Limits{
-		PushPerDesktop: 30, StashPerDesktop: 20, WSPerDesktop: 5, ClaimsPerPhone: 3,
+		PushPerDesktop: 30, StashPerDesktop: 20, WSPerDesktop: 5, ClaimsPerPhone: 3, StatusPerDevice: 60,
 		RegistrationsPerIP: 120, UnauthenticatedPerIP: 500,
 	}
 }
