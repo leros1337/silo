@@ -147,6 +147,21 @@ func TestActionRunPrintsOutputAndExitsWithItsStatus(t *testing.T) {
 	}
 }
 
+// The usage line is "run NAME [--json]", so the flag must work after the name too.
+func TestActionRunTakesTheFlagAfterTheName(t *testing.T) {
+	home := t.TempDir()
+	run(t, home, "init", "--identity-store", "file")
+	name := fakeDaemon(t, home, actions.Result{Exit: 0, Output: []byte("ok\n"), Logins: 1})
+	code, out, errs := run(t, home, "action", "run", "prod-pull", "--json")
+	var res actions.Result
+	if code != 0 || json.Unmarshal([]byte(out), &res) != nil || res.Logins != 1 || *name != "prod-pull" {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	if code, _, _ := run(t, home, "action", "run", "prod-pull", "extra"); code != 2 {
+		t.Fatalf("a second name: exit %d, want the usage error", code)
+	}
+}
+
 func TestActionRunReportsErrors(t *testing.T) {
 	home := t.TempDir()
 	run(t, home, "init", "--identity-store", "file")
