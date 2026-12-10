@@ -240,6 +240,15 @@ async function handleRelay(request: Request, env: RelayEnv, desktopId: string): 
   throw new HttpError(503, "desktop not connected");
 }
 
+/** GET /v1/relay/{desktopId}/status: is the desktop's WebSocket attached? Any authenticated device may ask. */
+async function handleStatus(request: Request, env: RelayEnv, desktopId: string): Promise<Response> {
+  const { device } = await authenticate(request, new Uint8Array(0));
+  await enforce(env, "LIMIT_STATUS_DEVICE", device);
+  const res = await hub(env, desktopId).fetch(new Request("https://hub/status"));
+  const { connected } = (await res.json()) as { connected: boolean };
+  return json({ connected: connected === true });
+}
+
 async function route(request: Request, env: RelayEnv): Promise<Response> {
   const { pathname } = new URL(request.url);
   const m = request.method;
@@ -255,6 +264,11 @@ async function route(request: Request, env: RelayEnv): Promise<Response> {
   if (ws && m === "GET") {
     if (!DEVICE_ID.test(ws[1]!)) throw new HttpError(404, "not found");
     return handleWs(request, env, ws[1]!);
+  }
+  const status = /^\/v1\/relay\/([^/]+)\/status$/.exec(pathname);
+  if (status && m === "GET") {
+    if (!DEVICE_ID.test(status[1]!)) throw new HttpError(404, "not found");
+    return handleStatus(request, env, status[1]!);
   }
   const stash = /^\/v1\/relay\/([^/]+)\/stash\/([^/]+)$/.exec(pathname);
   if (stash && (m === "PUT" || m === "GET")) {

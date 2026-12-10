@@ -74,7 +74,8 @@ export type LimitName =
   | "LIMIT_CLAIM_PHONE"
   | "LIMIT_WS_DESKTOP"
   | "LIMIT_STASH_DESKTOP"
-  | "LIMIT_UNAUTH_IP";
+  | "LIMIT_UNAUTH_IP"
+  | "LIMIT_STATUS_DEVICE";
 
 export const LIMIT_DEFAULTS: Record<LimitName, string> = {
   LIMIT_PUSH_DESKTOP: "120/3600/30",
@@ -84,6 +85,7 @@ export const LIMIT_DEFAULTS: Record<LimitName, string> = {
   LIMIT_WS_DESKTOP: "30/3600",
   LIMIT_STASH_DESKTOP: "120/3600",
   LIMIT_UNAUTH_IP: "60/60",
+  LIMIT_STATUS_DEVICE: "60/60",
 };
 
 /** "<count>/<seconds>[/<burst>]" -> config; "off" or "0" -> null (disabled). Invalid -> default. */

@@ -40,6 +40,9 @@ export class RelayHub extends DurableObject<RelayEnv> {
       this.ctx.acceptWebSocket(server);
       return new Response(null, { status: 101, webSocket: client });
     }
+    if (url.pathname === "/status" && request.method === "GET") {
+      return Response.json({ connected: this.ctx.getWebSockets().length > 0 });
+    }
     if (url.pathname === "/deliver" && request.method === "POST") {
       const text = await request.text();
       const sockets = this.ctx.getWebSockets();
