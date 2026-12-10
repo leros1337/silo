@@ -17,6 +17,7 @@ import (
 //	SILO_CONFORMANCE_LIMITS      bursts to probe, e.g. "push_per_desktop=30,stash_put_per_desktop=30"
 //	                             (keys: push_per_desktop, stash_put_per_desktop,
 //	                             ws_connects_per_desktop, claims_per_phone,
+//	                             status_per_device,
 //	                             registrations_per_ip, unauthenticated_per_ip)
 //
 // The relay must be configured with the fixtures from cmd/relaytest-env.

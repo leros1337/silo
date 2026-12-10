@@ -540,6 +540,7 @@ when `iat < before` (phones send `before = now + 1`).
 | `POST /v1/relay/{desktopId}` | – | Phone → desktop envelope (E2E-authenticated) |
 | `PUT /v1/relay/{desktopId}/stash/{id}` | desktop (= `desktopId`) | Stash a large request (§6.3) |
 | `GET /v1/relay/{desktopId}/stash/{id}` | – | Fetch a stashed request |
+| `GET /v1/relay/{desktopId}/status` | phone | Whether the desktop's WebSocket is attached |
 
 `GET /v1/info`:
 
@@ -585,6 +586,21 @@ deletes the registration) · `413` payload > 4096 bytes · `502` other APNs erro
 close code 1012); `POST /v1/relay/{desktopId}` takes one envelope ≤ 64 KiB with
 `to == desktopId` and returns `202` delivered / `503` not connected; stash
 entries live 120 s, at most 16 per desktop, oldest evicted, not deleted on read.
+
+**`GET /v1/relay/{desktopId}/status`** (added in v1.1; any authenticated device,
+in practice a phone; no body). `200 {"connected":true}` when a WebSocket for
+`desktopId` is attached right now (the condition under which
+`POST /v1/relay/{desktopId}` answers `202` rather than `503`), otherwise
+`200 {"connected":false}`; nothing else is in the body. Missing or bad
+authentication → the usual `401`; a malformed `desktopId` → `404`, as on the
+other `/v1/relay/{desktopId}` routes; over the limit (§6.6) → `429` with
+`Retry-After`. It is answered locally in every push mode (`push: upstream`
+included: WebSockets are local, so it is never forwarded) and creates or
+disturbs no WebSocket state. It reveals nothing beyond what
+`POST /v1/relay/{desktopId}` already shows by answering `202` or `503`, so
+authentication is there for per-device rate limits and accountability, not
+secrecy. A relay that predates v1.1 answers `404`; clients must treat that as
+"unknown", not as "disconnected".
 
 The phone replies by trying `reply.endpoints` in order (2 s timeout each),
 then the relay if `reply.relay` is true. A connection error, timeout or `5xx`
@@ -740,6 +756,7 @@ those desktops first.
 | WebSocket connects per desktop | 30 / hour |
 | Stash PUT per desktop | 120 / hour |
 | Unauthenticated requests per IP | 60 / minute |
+| Status checks per device | 60 / minute |
 
 Over a limit: `429` with `Retry-After` (the relay is the last transport, so
 there is nothing to fall back to). Implementations may make these configurable.

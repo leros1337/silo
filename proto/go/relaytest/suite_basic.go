@@ -78,6 +78,7 @@ func (s *suite) authEndpoints(t *testing.T) []authCase {
 		{"push", "POST", "/v1/push", push, desktop},
 		{"stash put", "PUT", "/v1/relay/" + desktop.ID() + "/stash/" + stashID, env, desktop},
 		{"websocket", "GET", "/v1/relay/" + desktop.ID() + "/ws", nil, desktop},
+		{"status", "GET", "/v1/relay/" + desktop.ID() + "/status", nil, phone},
 	}
 }
 

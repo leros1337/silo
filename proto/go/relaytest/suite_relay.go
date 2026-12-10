@@ -214,6 +214,7 @@ func (s *suite) testRateLimits(t *testing.T) {
 		})
 	}
 	sd := s.desktop(t)
+	sp := newIdentity(t)
 	probe(t, "stash PUT per desktop", l.StashPerDesktop, http.StatusCreated, func(int) response {
 		e, env := s.envelope(proto.KindSignRequest, sd.ID(), sd.ID(), 64)
 		return s.do(t, sd, "PUT", s.stashPath(sd.ID(), e.ID), env)
@@ -229,6 +230,9 @@ func (s *suite) testRateLimits(t *testing.T) {
 		}
 		return r
 	})
+	probe(t, "status checks per device", l.StatusPerDevice, http.StatusOK, func(int) response {
+		return s.do(t, sp, "GET", s.statusPath(sd.ID()), nil)
+	})
 	// Per-IP probes last: they exhaust the client's own budget.
 	topic := s.topic
 	wantReg := http.StatusOK
@@ -241,4 +245,65 @@ func (s *suite) testRateLimits(t *testing.T) {
 	probe(t, "unauthenticated requests per IP", l.UnauthenticatedPerIP, http.StatusNotFound, func(int) response {
 		return s.send(t, "GET", s.stashPath(sd.ID(), proto.RandomID()), nil, nil)
 	})
+}
+
+func (s *suite) statusPath(desktop string) string { return "/v1/relay/" + desktop + "/status" }
+
+// connected asserts a 200 whose body is exactly {"connected": want}.
+func (s *suite) connected(t testing.TB, id *proto.Identity, desktop string, want bool, what string) {
+	t.Helper()
+	r := s.do(t, id, "GET", s.statusPath(desktop), nil)
+	expect(t, r, http.StatusOK, what)
+	var m map[string]any
+	r.decode(t, &m)
+	if len(m) != 1 || m["connected"] != want {
+		t.Fatalf(`%s: body %s, want exactly {"connected":%v}`, what, truncate(r.body), want)
+	}
+}
+
+// testStatus covers GET /v1/relay/{desktopId}/status (§6.2, v1.1).
+func (s *suite) testStatus(t *testing.T) {
+	desktop := s.desktop(t)
+	phone := newIdentity(t)
+	path := s.statusPath(desktop.ID())
+
+	expectUnauthorized(t, s.send(t, "GET", path, nil, nil), "status without auth")
+	s.connected(t, phone, desktop.ID(), false, "status, no desktop connected")
+	// Any authenticated device may ask, a desktop included (also in private mode).
+	s.connected(t, desktop, desktop.ID(), false, "status asked by a desktop")
+
+	ws := s.mustDial(t, desktop)
+	eventually(t, "status reports the attached WebSocket", func() bool {
+		r := s.do(t, phone, "GET", path, nil)
+		return r.status == http.StatusOK && bytes.Contains(r.body, []byte("true"))
+	})
+	s.connected(t, phone, desktop.ID(), true, "status, desktop connected")
+
+	// Asking must not disturb the WebSocket.
+	_, env := s.envelope(proto.KindSignResponse, phone.ID(), desktop.ID(), 64)
+	s.deliver(t, desktop.ID(), env)
+	if got := readMessage(t, ws); !bytes.Equal(got, env) {
+		t.Fatal("WebSocket did not receive the envelope after a status check")
+	}
+
+	// Another desktop id is independent.
+	other := s.desktop(t)
+	s.connected(t, phone, other.ID(), false, "status of another desktop")
+
+	_ = ws.Close(websocket.StatusNormalClosure, "bye")
+	eventually(t, "status false after the desktop disconnected", func() bool {
+		r := s.do(t, phone, "GET", path, nil)
+		return r.status == http.StatusOK && bytes.Contains(r.body, []byte("false"))
+	})
+	s.connected(t, phone, desktop.ID(), false, "status after disconnect")
+
+	// A malformed desktop id is a 404, like the other /v1/relay/{desktopId} routes.
+	bad := "/v1/relay/not-a-device-id/status"
+	expect(t, s.do(t, phone, "GET", bad, nil), http.StatusNotFound, "status for a malformed id")
+	expect(t, s.do(t, phone, "POST", "/v1/relay/not-a-device-id", []byte(`{}`)), http.StatusNotFound, "relay POST for a malformed id")
+	expect(t, s.do(t, nil, "GET", bad, nil), http.StatusNotFound, "status for a malformed id, no auth")
+
+	// Wrong methods are not routed.
+	expect(t, s.do(t, phone, "POST", path, nil), http.StatusNotFound, "POST status")
+	expect(t, s.do(t, phone, "DELETE", path, nil), http.StatusNotFound, "DELETE status")
 }

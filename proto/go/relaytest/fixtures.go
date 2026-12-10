@@ -80,6 +80,7 @@ func ParseLimits(s string) (Limits, error) {
 	fields := map[string]*int{
 		"push_per_desktop": &l.PushPerDesktop, "stash_put_per_desktop": &l.StashPerDesktop,
 		"ws_connects_per_desktop": &l.WSPerDesktop, "claims_per_phone": &l.ClaimsPerPhone,
+		"status_per_device":    &l.StatusPerDevice,
 		"registrations_per_ip": &l.RegistrationsPerIP, "unauthenticated_per_ip": &l.UnauthenticatedPerIP,
 	}
 	for _, part := range strings.Split(s, ",") {
