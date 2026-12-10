@@ -136,6 +136,100 @@ struct DeliveryTests {
         #expect(StubURLProtocol.seenURLs == ["http://100.101.102.103:7465/v1/inbox"])
     }
 
+    // §6.8: replies try the endpoints, then each relay in order.
+    @Test func fallsBackToTheBackupRelay() async throws {
+        let backup = URL(string: "https://backup.example.net")!
+        StubURLProtocol.reset([
+            "https://relay.example.dev/v1/relay/D": .status(503), // desktop not connected there
+            "https://backup.example.net/v1/relay/D": .status(202),
+        ])
+        let out = try await client.deliver(env, to: .init(endpoints: [e1], relays: [relay, backup], desktopID: "D"))
+        #expect(out == .init(url: URL(string: "https://backup.example.net/v1/relay/D")!, status: 202, viaRelay: true))
+        #expect(StubURLProtocol.seenURLs == [
+            "http://100.101.102.103:7465/v1/inbox",
+            "https://relay.example.dev/v1/relay/D",
+            "https://backup.example.net/v1/relay/D",
+        ])
+        #expect(StubURLProtocol.seenTimeouts == [2, 10, 10])
+    }
+
+    @Test func unreachablePrimaryRelayFallsBackToTheBackup() async throws {
+        let backup = URL(string: "https://backup.example.net")!
+        StubURLProtocol.reset(["https://backup.example.net/v1/relay/D": .status(202)])
+        let out = try await client.deliver(env, to: .init(endpoints: [], relays: [relay, backup], desktopID: "D"))
+        #expect(out.url.host == "backup.example.net" && out.viaRelay)
+    }
+
+    // §6.8: a throttling relay (429) is not final while another relay follows.
+    @Test func throttledPrimaryRelayFallsBackToTheBackup() async throws {
+        let backup = URL(string: "https://backup.example.net")!
+        StubURLProtocol.reset([
+            "https://relay.example.dev/v1/relay/D": .status(429),
+            "https://backup.example.net/v1/relay/D": .status(202),
+        ])
+        let out = try await client.deliver(env, to: .init(endpoints: [], relays: [relay, backup], desktopID: "D"))
+        #expect(out == .init(url: URL(string: "https://backup.example.net/v1/relay/D")!, status: 202, viaRelay: true))
+        #expect(StubURLProtocol.seenURLs == ["https://relay.example.dev/v1/relay/D", "https://backup.example.net/v1/relay/D"])
+    }
+
+    @Test func throttlingAtTheLastRelayOrAnEndpointIsFinal() async throws {
+        let backup = URL(string: "https://backup.example.net")!
+        StubURLProtocol.reset([
+            "https://relay.example.dev/v1/relay/D": .status(429),
+            "https://backup.example.net/v1/relay/D": .status(429),
+        ])
+        await #expect(throws: DeliveryError.rejected(status: 429)) {
+            try await client.deliver(env, to: .init(endpoints: [], relays: [relay, backup], desktopID: "D"))
+        }
+        // Endpoints keep §6.2: a 429 from the desktop stops.
+        StubURLProtocol.reset([
+            "http://100.101.102.103:7465/v1/inbox": .status(429),
+            "https://relay.example.dev/v1/relay/D": .status(202),
+        ])
+        await #expect(throws: DeliveryError.rejected(status: 429)) {
+            try await client.deliver(env, to: .init(endpoints: [e1], relays: [relay], desktopID: "D"))
+        }
+        #expect(StubURLProtocol.seenURLs == ["http://100.101.102.103:7465/v1/inbox"])
+    }
+
+    @Test func pairConfirmSkipsAThrottledRelay() async throws {
+        let backup = URL(string: "https://backup.example.net")!
+        StubURLProtocol.reset([
+            "https://relay.example.dev/v1/relay/D": .status(429),
+            "https://backup.example.net/v1/relay/D": .status(202),
+        ])
+        let out = try await client.deliverPairConfirm(env, to: .init(endpoints: [], relays: [relay, backup], desktopID: "D"))
+        #expect(out.url.host == "backup.example.net")
+    }
+
+    @Test func clientErrorFromARelayIsFinal() async throws {
+        let backup = URL(string: "https://backup.example.net")!
+        StubURLProtocol.reset([
+            "https://relay.example.dev/v1/relay/D": .status(400),
+            "https://backup.example.net/v1/relay/D": .status(202),
+        ])
+        await #expect(throws: DeliveryError.rejected(status: 400)) {
+            try await client.deliver(env, to: .init(endpoints: [], relays: [relay, backup], desktopID: "D"))
+        }
+        #expect(StubURLProtocol.seenURLs == ["https://relay.example.dev/v1/relay/D"])
+    }
+
+    @Test func everyRelayDownIsUnreachable() async throws {
+        StubURLProtocol.reset([:])
+        let backup = URL(string: "https://backup.example.net")!
+        await #expect(throws: DeliveryError.unreachable) {
+            try await client.deliver(env, to: .init(endpoints: [], relays: [relay, backup], desktopID: "D"))
+        }
+        #expect(StubURLProtocol.seenURLs.count == 2)
+    }
+
+    @Test func pairConfirmFallsBackThroughEveryRelay() async throws {
+        let backup = URL(string: "https://backup.example.net")!
+        StubURLProtocol.reset(["https://backup.example.net/v1/relay/D": .status(202)])
+        let out = try await client.deliverPairConfirm(env, to: .init(endpoints: [], relays: [relay, backup], desktopID: "D"))
+        #expect(out.viaRelay && out.url.host == "backup.example.net")
+    }
+
     @Test func endpointWithPathPrefix() async throws {
         StubURLProtocol.reset(["http://100.1.2.3:7465/silo/v1/inbox": .status(200)])
         let out = try await client.deliver(env, to: .init(endpoints: [URL(string: "http://100.1.2.3:7465/silo/")!], relay: nil, desktopID: "D"))
@@ -190,6 +284,81 @@ struct FetchTests {
         ])
         #expect(try await client.fetch(notice, from: target) == env)
         #expect(StubURLProtocol.seenURLs.count == 2)
+    }
+
+    // §6.8: the stash at each relay in order (the notice doesn't say which relay holds it).
+    @Test func fetchesFromTheSecondRelaysStash() async throws {
+        let env = try envelope()
+        let backup = URL(string: "https://backup.example.net")!
+        StubURLProtocol.reset([
+            "http://100.101.102.103:7465/v1/outbox/\(id)": .status(503),
+            "https://backup.example.net/v1/relay/\(desktop.deviceID)/stash/\(id)": .body(200, try JSONEncoder.silo.encode(env)),
+        ])
+        let t = DeliveryTarget(endpoints: [e1], relays: [relay, backup], desktopID: desktop.deviceID)
+        #expect(try await client.fetch(notice, from: t) == env)
+        #expect(StubURLProtocol.seenURLs == [
+            "http://100.101.102.103:7465/v1/outbox/\(id)",
+            "https://relay.example.dev/v1/relay/\(desktop.deviceID)/stash/\(id)",
+            "https://backup.example.net/v1/relay/\(desktop.deviceID)/stash/\(id)",
+        ])
+    }
+
+    /// A stash that isn't at one relay (404) may be at the next one: the desktop
+    /// stashes at the relay it pushes through.
+    @Test func missingStashMovesOnToTheNextRelay() async throws {
+        let env = try envelope()
+        let backup = URL(string: "https://backup.example.net")!
+        StubURLProtocol.reset([
+            "https://relay.example.dev/v1/relay/\(desktop.deviceID)/stash/\(id)": .status(404),
+            "https://backup.example.net/v1/relay/\(desktop.deviceID)/stash/\(id)": .body(200, try JSONEncoder.silo.encode(env)),
+        ])
+        let t = DeliveryTarget(endpoints: [], relays: [relay, backup], desktopID: desktop.deviceID)
+        #expect(try await client.fetch(notice, from: t) == env)
+        // Not found anywhere: the last answer stands.
+        StubURLProtocol.reset([
+            "https://relay.example.dev/v1/relay/\(desktop.deviceID)/stash/\(id)": .status(404),
+            "https://backup.example.net/v1/relay/\(desktop.deviceID)/stash/\(id)": .status(404),
+        ])
+        await #expect(throws: DeliveryError.rejected(status: 404)) { try await client.fetch(notice, from: t) }
+    }
+
+    /// The NSE has ~30 s: the whole fetch stays within its budget, the last relay
+    /// gets only what is left.
+    @Test func fetchStaysWithinItsTimeBudget() async throws {
+        let backup = URL(string: "https://backup.example.net")!
+        StubURLProtocol.reset([
+            "https://relay.example.dev/v1/relay/\(desktop.deviceID)/stash/\(id)": .hang,
+            "https://backup.example.net/v1/relay/\(desktop.deviceID)/stash/\(id)": .hang,
+        ])
+        let t = DeliveryTarget(endpoints: [], relays: [relay, backup], desktopID: desktop.deviceID)
+        let start = ContinuousClock.now
+        await #expect(throws: DeliveryError.unreachable) { try await client.fetch(notice, from: t, budget: .milliseconds(1500)) }
+        #expect(ContinuousClock.now - start < .seconds(3))
+        #expect(StubURLProtocol.seenTimeouts.allSatisfy { $0 <= 1.5 })
+        #expect(DeliveryClient.fetchBudget <= .seconds(20))
+    }
+
+    @Test func throttledStashMovesOnToTheNextRelay() async throws {
+        let env = try envelope()
+        let backup = URL(string: "https://backup.example.net")!
+        StubURLProtocol.reset([
+            "https://relay.example.dev/v1/relay/\(desktop.deviceID)/stash/\(id)": .status(429),
+            "https://backup.example.net/v1/relay/\(desktop.deviceID)/stash/\(id)": .body(200, try JSONEncoder.silo.encode(env)),
+        ])
+        let t = DeliveryTarget(endpoints: [], relays: [relay, backup], desktopID: desktop.deviceID)
+        #expect(try await client.fetch(notice, from: t) == env)
+        // From the last relay it is final; other 4xx between relays stay final.
+        StubURLProtocol.reset([
+            "https://relay.example.dev/v1/relay/\(desktop.deviceID)/stash/\(id)": .status(404),
+            "https://backup.example.net/v1/relay/\(desktop.deviceID)/stash/\(id)": .status(429),
+        ])
+        await #expect(throws: DeliveryError.rejected(status: 429)) { try await client.fetch(notice, from: t) }
+        StubURLProtocol.reset([
+            "https://relay.example.dev/v1/relay/\(desktop.deviceID)/stash/\(id)": .status(403),
+            "https://backup.example.net/v1/relay/\(desktop.deviceID)/stash/\(id)": .body(200, try JSONEncoder.silo.encode(env)),
+        ])
+        await #expect(throws: DeliveryError.rejected(status: 403)) { try await client.fetch(notice, from: t) }
+        #expect(StubURLProtocol.seenURLs.count == 1)
     }
 
     @Test func fourXXIsFinal() async throws {

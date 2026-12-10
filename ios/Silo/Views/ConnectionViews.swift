@@ -3,7 +3,8 @@ import SiloProtocol
 import SwiftUI
 
 /// Top-left status on Requests, Keys and Desktops: a cloud, green when every
-/// relay the paired desktops use answers, gray otherwise. Tapping it checks
+/// paired desktop that uses relays reaches at least one of them (a dead backup
+/// alone doesn't turn it gray, §6.8), gray otherwise. Tapping it checks
 /// again and retries pending relay work; it pulses while the check runs. Each desktop's own direct and relay
 /// status is on the Desktops tab.
 struct ConnectionIndicator: View {
@@ -35,7 +36,8 @@ extension View {
     }
 }
 
-/// Direct and relay status plus last seen, for the desktop screen.
+/// Direct and relay status plus last seen, for the desktop screen. With backup
+/// relays (§6.8), one line per relay.
 struct DesktopStatusLines: View {
     let connection: DesktopConnection?
     let activity: DesktopActivity?
@@ -45,8 +47,16 @@ struct DesktopStatusLines: View {
             if let c = connection {
                 Label(ConnectionText.direct(c), systemImage: c.isReachableDirectly ? "checkmark.circle.fill" : "xmark.circle")
                     .foregroundStyle(c.isReachableDirectly ? .green : .secondary)
-                Label(ConnectionText.relay(c.relay), systemImage: c.relay == .connected ? "checkmark.circle.fill" : "cloud")
-                    .foregroundStyle(c.relay == .connected ? .green : .secondary)
+                if c.relays.count > 1 {
+                    ForEach(Array(c.relays.enumerated()), id: \.offset) { _, r in
+                        Label(ConnectionText.relay(r.presence, host: r.url.host ?? r.url.absoluteString),
+                              systemImage: r.presence == .connected ? "checkmark.circle.fill" : "cloud")
+                            .foregroundStyle(r.presence == .connected ? .green : .secondary)
+                    }
+                } else {
+                    Label(ConnectionText.relay(c.relay), systemImage: c.relay == .connected ? "checkmark.circle.fill" : "cloud")
+                        .foregroundStyle(c.relay == .connected ? .green : .secondary)
+                }
             } else {
                 Text("Not checked yet.").foregroundStyle(.secondary)
             }
@@ -105,7 +115,19 @@ enum ConnectionText {
         }
     }
 
+    /// One relay of several (§6.8), named by its host.
+    static func relay(_ p: RelayPresence, host: String) -> String {
+        switch p {
+        case .connected: String(localized: "Relay \(host): desktop connected")
+        case .notConnected: String(localized: "Relay \(host): desktop not connected")
+        case .unknown: String(localized: "Relay \(host): reachable, desktop status unknown")
+        case .relayDown: String(localized: "Relay \(host): not reachable")
+        case .noRelay: String(localized: "Relay: none")
+        }
+    }
+
     /// The parts of a desktop row's status line and whether each path works.
+    /// The relay part uses the summary over all the desktop's relays.
     static func summaryParts(_ c: DesktopConnection) -> [(text: String, ok: Bool)] {
         var parts: [(text: String, ok: Bool)] = []
         if case let .reachable(_, l) = c.direct {

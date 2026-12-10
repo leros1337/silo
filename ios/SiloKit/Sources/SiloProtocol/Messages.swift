@@ -159,7 +159,9 @@ public struct KeyRecord: Codable, Hashable, Sendable {
 public enum PhoneFeature {
     /// §4.1.1: shows `ctx.action`.
     public static let action = "action"
-    public static let supported = [action]
+    /// §6.8: backup relays (`relays` in `relay_update`).
+    public static let relays = "relays"
+    public static let supported = [action, relays]
 }
 
 /// §4.3 phone → desktop.
@@ -194,9 +196,14 @@ public struct PairRevoke: Codable, Hashable, Sendable {
 public struct RelayUpdate: Codable, Hashable, Sendable {
     /// The new relay (https with a host); omitted when the desktop stops using one.
     public var relay: String?
+    /// §6.8 (v1.2): the whole list, primary first. Absent means `[relay]` (or none);
+    /// read it through `list()`, which validates it.
+    public var relays: [String]?
     /// How the phone answers, as in `sign_request`; `reply.relay` refers to the **new** relay.
     public var reply: SignRequest.Reply?
-    public init(relay: String?, reply: SignRequest.Reply?) { self.relay = relay; self.reply = reply }
+    public init(relay: String?, relays: [String]? = nil, reply: SignRequest.Reply?) {
+        self.relay = relay; self.relays = relays; self.reply = reply
+    }
 }
 
 /// §4.4 phone → desktop: same as `pair_confirm` without `secret`.

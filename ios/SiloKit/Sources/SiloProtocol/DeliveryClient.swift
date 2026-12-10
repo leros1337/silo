@@ -3,13 +3,23 @@ import Foundation
 public struct DeliveryTarget: Hashable, Sendable {
     /// Desktop inbox base URLs, tried in order (`POST {endpoint}/v1/inbox`).
     public var endpoints: [URL]
-    /// Relay base URL (`POST {relay}/v1/relay/{desktopID}`), tried last; nil = no relay.
-    public var relay: URL?
+    /// The desktop's relays, primary first (§6.8), tried after the endpoints, in
+    /// order (`POST {relay}/v1/relay/{desktopID}`); empty = no relay. Always from
+    /// the stored pairing / `relay_update`, never from a push or notice.
+    public var relays: [URL]
     public var desktopID: String
 
-    public init(endpoints: [URL], relay: URL?, desktopID: String) {
-        self.endpoints = endpoints; self.relay = relay; self.desktopID = desktopID
+    public init(endpoints: [URL], relays: [URL], desktopID: String) {
+        self.endpoints = endpoints; self.relays = relays; self.desktopID = desktopID
     }
+
+    /// A single relay (or none).
+    public init(endpoints: [URL], relay: URL?, desktopID: String) {
+        self.init(endpoints: endpoints, relays: relay.map { [$0] } ?? [], desktopID: desktopID)
+    }
+
+    /// The primary relay.
+    public var relay: URL? { relays.first }
 }
 
 public struct DeliveryOutcome: Hashable, Sendable {
@@ -30,11 +40,13 @@ public enum DeliveryError: Error, Equatable, Sendable {
 }
 
 /// Sends envelopes phone → desktop (PROTOCOL.md §6): each endpoint in order with
-/// a 2 s timeout, then the relay.
+/// a 2 s timeout, then each relay in order (§6.8).
 ///
-/// Fallback rules: a transport error, timeout or 5xx moves on to the next route.
-/// A 4xx from a desktop endpoint is final — the desktop is reachable and the
-/// relay would deliver the same envelope to the same verdict.
+/// Fallback rules (§6.2, §6.8): a transport error, timeout or 5xx moves on to the
+/// next route. A 4xx is final — the desktop (or the relay in front of it) has
+/// given its verdict, and another route would deliver the same envelope to the
+/// same one — except a `429` from a relay that isn't the last: that relay is
+/// throttling, and the next one may succeed.
 public struct DeliveryClient: Sendable {
     public static let endpointTimeout: TimeInterval = 2
     public static let relayTimeout: TimeInterval = 10
@@ -73,12 +85,13 @@ public struct DeliveryClient: Sendable {
             default: continue
             }
         }
-        if let relay = target.relay {
+        for (i, relay) in target.relays.enumerated() {
             let url = Self.appending(["v1", "relay", target.desktopID], to: relay)
             switch await post(body, to: url, timeout: Self.relayTimeout) {
             case let status? where (200 ..< 300).contains(status): return DeliveryOutcome(url: url, status: status, viaRelay: true)
+            case 429? where i < target.relays.count - 1: continue // §6.8: that relay throttles; the next may not
             case let status? where (400 ..< 500).contains(status): throw .rejected(status: status)
-            default: break
+            default: continue // unreachable, or 503: the desktop isn't connected there
             }
         }
         throw .unreachable
@@ -92,7 +105,7 @@ public struct DeliveryClient: Sendable {
     public func deliverPairConfirm(_ envelope: Envelope, to target: DeliveryTarget) async throws(DeliveryError) -> DeliveryOutcome {
         for endpoint in target.endpoints where await isHealthy(endpoint, desktopID: target.desktopID) {
             // Deliver to this endpoint alone so a 5xx / transport error moves on to the next one.
-            let single = DeliveryTarget(endpoints: [endpoint], relay: nil, desktopID: target.desktopID)
+            let single = DeliveryTarget(endpoints: [endpoint], relays: [], desktopID: target.desktopID)
             do {
                 return try await deliver(envelope, to: single, endpointTimeout: Self.pairingTimeout)
             } catch .rejected(let status) {
@@ -101,7 +114,7 @@ public struct DeliveryClient: Sendable {
                 continue
             }
         }
-        return try await deliver(envelope, to: DeliveryTarget(endpoints: [], relay: target.relay, desktopID: target.desktopID))
+        return try await deliver(envelope, to: DeliveryTarget(endpoints: [], relays: target.relays, desktopID: target.desktopID))
     }
 
     /// `GET {endpoint}/v1/health` → 200 `{"ok":true,"id":"<desktop id>"}`.
@@ -123,28 +136,42 @@ public struct DeliveryClient: Sendable {
     }
 
     /// §6.3 fetch path: `GET {endpoint}/v1/outbox/{id}` for each endpoint (2 s
-    /// timeout), then `GET {relay}/v1/relay/{desktopId}/stash/{id}`, with the same
-    /// fallback rules as `deliver`. A 2xx whose body is not an envelope moves on.
+    /// timeout), then `GET {relay}/v1/relay/{desktopId}/stash/{id}` at each relay
+    /// in order (§6.8), with the same fallback rules as `deliver`. A 2xx whose body
+    /// is not an envelope moves on. Between relays (§6.8), a stash `429` (that relay
+    /// throttles) or `404` (the desktop stashes at the relay it pushes through, and
+    /// the notice doesn't say which) moves on to the next relay; from the last
+    /// relay they are final. Endpoints keep the §6.2 rules.
     /// The fetched envelope must match the notice (`from`, `to`, `id`, sign_request).
     ///
-    /// `target` comes from the paired-desktop record (relay URL) plus the
+    /// `target` comes from the paired-desktop record (relay URLs) plus the
     /// filtered notice endpoints; the notice itself is unauthenticated.
-    public func fetch(_ notice: FetchNotice, from target: DeliveryTarget) async throws(DeliveryError) -> Envelope {
+    ///
+    /// The whole fetch stays within `budget` (the notification extension has about
+    /// 30 s): each request gets at most what is left, and none starts with less
+    /// than `minimumAttempt` left.
+    public func fetch(_ notice: FetchNotice, from target: DeliveryTarget,
+                      budget: Duration = fetchBudget) async throws(DeliveryError) -> Envelope {
         guard notice.v == 1, FetchNotice.isSafeID(notice.id), notice.from == target.desktopID else { throw .mismatch }
-        var candidates: [(URL, TimeInterval)] = target.endpoints.map {
-            (Self.appending(["v1", "outbox", notice.id], to: $0), Self.endpointTimeout)
+        var candidates: [(url: URL, timeout: TimeInterval, stash: Bool)] = target.endpoints.map {
+            (Self.appending(["v1", "outbox", notice.id], to: $0), Self.endpointTimeout, false)
         }
-        if let relay = target.relay {
-            candidates.append((Self.appending(["v1", "relay", target.desktopID, "stash", notice.id], to: relay), Self.relayTimeout))
+        for relay in target.relays {
+            candidates.append((Self.appending(["v1", "relay", target.desktopID, "stash", notice.id], to: relay), Self.relayTimeout, true))
         }
-        for (url, timeout) in candidates {
-            switch await get(url, timeout: timeout) {
+        let deadline = ContinuousClock.now + budget
+        for (i, c) in candidates.enumerated() {
+            let left = ContinuousClock.now.duration(to: deadline)
+            guard left >= Self.minimumAttempt else { break }
+            switch await get(c.url, timeout: min(c.timeout, Self.seconds(left))) {
             case let .some((status, body)) where (200 ..< 300).contains(status):
                 guard let env = try? Envelope.decode(body) else { continue }
                 guard env.from == notice.from, env.to == notice.to, env.id == notice.id, env.kind == .signRequest else {
                     throw .mismatch
                 }
                 return env
+            case let .some((status, _)) where c.stash && (status == 404 || status == 429) && i < candidates.count - 1:
+                continue
             case let .some((status, _)) where (400 ..< 500).contains(status):
                 throw .rejected(status: status)
             default:
@@ -152,6 +179,16 @@ public struct DeliveryClient: Sendable {
             }
         }
         throw .unreachable
+    }
+
+    /// Overall time for one §6.3 fetch, leaving the extension time to verify and
+    /// show the request.
+    public static let fetchBudget: Duration = .seconds(20)
+    /// A request isn't started with less time than this left.
+    static let minimumAttempt: Duration = .milliseconds(250)
+
+    private static func seconds(_ d: Duration) -> TimeInterval {
+        Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
     }
 
     private static let maxEnvelopeSize = 64 * 1024

@@ -86,7 +86,8 @@ public struct RelayPairingResult: Sendable {
 }
 
 /// Result of a registration sync: desktops that received a new grant (send them
-/// a `phone_update`) and per-desktop warnings.
+/// a `phone_update`) and per-desktop warnings (only for desktops left without a
+/// grant: none of their relays could notify this app).
 public struct RelaySyncResult: Sendable {
     public var updated: [DesktopRecord] = []
     public var warnings: [String: RelayWarning] = [:]
@@ -110,7 +111,7 @@ public struct KnownRelay: Hashable, Sendable, Identifiable {
     public var host: String
     /// This phone's APNs token is registered there.
     public var registered: Bool
-    /// Desktops (confirmed or not) whose relay this is, sorted by name.
+    /// Desktops (confirmed or not) using this relay, as primary or backup, sorted by name.
     public var usedBy: [DesktopRecord]
 
     public var id: String { url }
@@ -123,10 +124,11 @@ public struct PendingRevocation: Codable, Hashable, Sendable {
     public var before: Int64
 }
 
-/// Phone ↔ relay lifecycle (§5, §6.4, §6.5): registration of the APNs token at
-/// every relay in use, token reclaim on 409, push grants for desktops,
-/// revocation on unpair (queued while offline), and unregistering on reset.
-/// The relay is always the desktop's (from pairing); the phone never overrides it.
+/// Phone ↔ relay lifecycle (§5, §6.4, §6.5, §6.8): registration of the APNs token
+/// at every relay in use (each desktop's primary and backups), token reclaim on
+/// 409, push grants for desktops, revocation on unpair (queued while offline), and
+/// unregistering on reset. Relays are always the desktop's (from pairing or a
+/// `relay_update`); the phone never overrides them.
 ///
 /// State lives in files, so instances are cheap; callers serialise use (the app
 /// drives it from the main actor).
@@ -170,24 +172,39 @@ public struct RelayManager: Sendable {
     var recordStore: JSONFileStore<[String: RelayRecord]> { .init(url: container.root.appendingPathComponent("relays.json")) }
     var revocationStore: JSONFileStore<[PendingRevocation]> { .init(url: container.root.appendingPathComponent("revocations.json")) }
 
-    public func record(for relay: String) -> RelayRecord? { (recordStore.load() ?? [:])[Self.key(relay)] }
-    public var registeredRelays: [String] { (recordStore.load() ?? [:]).filter { $0.value.registeredToken != nil }.map(\.key).sorted() }
+    public func record(for relay: String) -> RelayRecord? { loadRecords()[Self.key(relay)] }
+    public var registeredRelays: [String] { loadRecords().filter { $0.value.registeredToken != nil }.map(\.key).sorted() }
     public var pendingRevocations: [PendingRevocation] { revocationStore.load() ?? [] }
 
+    /// The records by `key`. Files from older builds were keyed with trailing
+    /// slashes trimmed only; they are re-keyed here (and saved) so their
+    /// registrations are still found. Two old keys for one relay keep the newer
+    /// registration.
+    private func loadRecords() -> [String: RelayRecord] {
+        let raw = recordStore.load() ?? [:]
+        guard raw.keys.contains(where: { Self.key($0) != $0 }) else { return raw }
+        var out: [String: RelayRecord] = [:]
+        for (k, r) in raw.sorted(by: { $0.key < $1.key }) {
+            let n = Self.key(k)
+            if let other = out[n], (other.registeredAt ?? -1) >= (r.registeredAt ?? -1) { continue }
+            out[n] = r
+        }
+        try? recordStore.save(out)
+        return out
+    }
+
     private func update(_ relay: String, _ change: (inout RelayRecord) -> Void) {
-        var all = recordStore.load() ?? [:]
+        var all = loadRecords()
         var r = all[Self.key(relay)] ?? RelayRecord()
         change(&r)
         all[Self.key(relay)] = r
         try? recordStore.save(all)
     }
 
-    /// Normalises trailing slashes only (URL paths are case-sensitive).
-    static func key(_ relay: String) -> String {
-        var s = relay.trimmingCharacters(in: .whitespaces)
-        while s.hasSuffix("/") { s.removeLast() }
-        return s
-    }
+    /// The form relays are compared and stored in (§6.8, as proto/go/msg
+    /// `NormalizeRelayURL`): lower-case scheme and host, default port dropped, no
+    /// trailing slash; the path keeps its case.
+    static func key(_ relay: String) -> String { RelayURL.normalize(relay) }
 
     // MARK: steps
 
@@ -294,41 +311,65 @@ public struct RelayManager: Sendable {
         return RelayPairingResult(grant: grant(for: desktopID), info: info, warning: nil)
     }
 
-    /// Registers the token at every relay in use when it changed or is older than
-    /// 30 days (reclaiming it on 409), and issues grants to desktops that lack
-    /// one (retrying earlier failures). Relays are only contacted when something is due.
+    /// Registers the token at every relay in use (every desktop's primary and
+    /// backups, §6.8) when it changed or is older than 30 days (reclaiming it on
+    /// 409), and issues grants to desktops that lack one (retrying earlier
+    /// failures): a desktop gets a grant when at least one of its relays can
+    /// notify this app and has the token (a grant names no relay, §6.8). Relays
+    /// that cannot notify this app are not registered at. Relays are only
+    /// contacted when something is due.
     public func sync(desktops: [DesktopRecord], token: String?, forceRegister: Bool = false) async -> RelaySyncResult {
         var result = RelaySyncResult()
-        let byRelay = Dictionary(grouping: desktops.filter { $0.relayURL != nil }) { Self.key($0.relay!) }
-        for (_, group) in byRelay.sorted(by: { $0.key < $1.key }) {
-            let relay = group[0].relayURL!
-            let lacking = group.filter { $0.grant == nil }
-            let mustRegister = token.map { !$0.isEmpty } == true
-                && (forceRegister || needsRegistration(relay.absoluteString, token: token))
-            guard !lacking.isEmpty || mustRegister else { continue }
-
-            func warn(_ w: RelayWarning) { for d in lacking { result.warnings[d.id] = w } }
-
-            if !lacking.isEmpty || record(for: relay.absoluteString)?.info == nil {
-                switch await fetchInfo(relay) {
-                case .failure(let w): warn(w); continue
-                case .success(let info) where !info.canNotify(topic: topic): warn(.cannotNotify); continue
-                case .success: break
-                }
-            }
-            if mustRegister, let token, let w = await register(relay, token: token, allowClaim: true) { warn(w); continue }
-            for var d in lacking {
+        var urls: [String: URL] = [:]
+        for d in desktops {
+            for u in d.relayURLs where urls[Self.key(u.absoluteString)] == nil { urls[Self.key(u.absoluteString)] = u }
+        }
+        let hasToken = token.map { !$0.isEmpty } == true
+        /// Per relay contacted: nil = ready to carry pushes for a new grant, else why not.
+        var outcome: [String: RelayWarning?] = [:]
+        for (key, relay) in urls.sorted(by: { $0.key < $1.key }) {
+            let lacking = desktops.contains { $0.grant == nil && $0.relays.contains { Self.key($0) == key } }
+            let mustRegister = hasToken && (forceRegister || needsRegistration(key, token: token))
+            guard lacking || mustRegister else { continue }
+            outcome[key] = await ready(relay, freshInfo: lacking, register: mustRegister ? token : nil)
+        }
+        for var d in desktops where d.grant == nil {
+            let keys = d.relays.map(Self.key)
+            if keys.contains(where: { outcome[$0] == .some(nil) }) {
                 d.grant = grant(for: d.id)
                 if d.grant != nil { result.updated.append(d) }
+            } else if let w = keys.lazy.compactMap({ outcome[$0] ?? nil }).first {
+                result.warnings[d.id] = w // the first relay's reason, primary first
             }
         }
         return result
     }
 
-    /// §6.5: revoke the desktop's grants at its relay; queued if that fails transiently.
+    /// `GET /v1/info` (fresh when a desktop waits for a grant, else the cached one
+    /// if any) and, if the relay can notify this app, the registration when due.
+    private func ready(_ relay: URL, freshInfo: Bool, register token: String?) async -> RelayWarning? {
+        let info: RelayInfo
+        if !freshInfo, let cached = record(for: relay.absoluteString)?.info {
+            info = cached
+        } else {
+            switch await fetchInfo(relay) {
+            case .failure(let w): return w
+            case .success(let i): info = i
+            }
+        }
+        guard info.canNotify(topic: topic) else { return .cannotNotify }
+        if let token { return await register(relay, token: token, allowClaim: true) }
+        return nil
+    }
+
+    /// §6.5, §6.8: revoke the desktop's grants at every relay it uses; each one is
+    /// queued if that fails transiently. `before = now + 1`, so a grant issued this
+    /// second is revoked too (the relay compares `iat < before`).
     public func unpaired(_ desktop: DesktopRecord) async {
-        guard let relay = desktop.relay else { return }
-        await revoke(PendingRevocation(relay: relay, desktop: desktop.id, before: now()))
+        let t = now() + 1
+        for relay in desktop.relays {
+            await revoke(PendingRevocation(relay: relay, desktop: desktop.id, before: t))
+        }
     }
 
     /// Queues a grant revocation without a network call (e.g. from the
@@ -379,8 +420,8 @@ public struct RelayManager: Sendable {
     /// Returns the relays that are done with (unregistered, or rejected for good).
     @discardableResult
     public func cleanupUnused(desktops: [DesktopRecord]) async -> [String] {
-        let used = Set(desktops.compactMap(\.relay).map(Self.key))
-        let all = recordStore.load() ?? [:]
+        let used = Set(desktops.flatMap(\.relays).map(Self.key))
+        let all = loadRecords()
         var done: [String] = []
         for (relay, r) in all.sorted(by: { $0.key < $1.key }) where !used.contains(Self.key(relay)) {
             guard r.registeredToken != nil else { removeRecord(relay); continue }
@@ -429,15 +470,18 @@ public struct RelayManager: Sendable {
     }
 
     private func removeRecord(_ relay: String) {
-        var all = recordStore.load() ?? [:]
+        var all = loadRecords()
         guard all.removeValue(forKey: Self.key(relay)) != nil else { return }
         try? recordStore.save(all)
     }
 
-    /// Relays shown in Settings: every relay a desktop uses or this phone is
-    /// registered at, sorted by host.
+    /// Relays shown in Settings: every relay a desktop uses (primary or backup) or
+    /// this phone is registered at, sorted by host.
     public func knownRelays(desktops: [DesktopRecord]) -> [KnownRelay] {
-        let byRelay = Dictionary(grouping: desktops.filter { $0.relay != nil }) { Self.key($0.relay!) }
+        var byRelay: [String: [DesktopRecord]] = [:]
+        for d in desktops {
+            for key in Set(d.relays.map(Self.key)) { byRelay[key, default: []].append(d) }
+        }
         let registered = Set(registeredRelays)
         let urls = Set(byRelay.keys).union(registered)
         return urls.map { url in
@@ -454,7 +498,7 @@ public struct RelayManager: Sendable {
     /// caller must not discard the identity while any remain.
     @discardableResult
     public func reset(desktops: [DesktopRecord], force: Bool = false) async -> [String] {
-        var relays = Set(desktops.compactMap(\.relay).map(Self.key))
+        var relays = Set(desktops.flatMap(\.relays).map(Self.key))
         relays.formUnion(registeredRelays)
         var failed: [String] = []
         for relay in relays.sorted() {
@@ -472,7 +516,7 @@ public struct RelayManager: Sendable {
             try? revocationStore.save([])
         } else {
             let keep = Set(failed)
-            try? recordStore.save((recordStore.load() ?? [:]).filter { keep.contains($0.key) })
+            try? recordStore.save(loadRecords().filter { keep.contains($0.key) })
         }
         return failed
     }

@@ -81,6 +81,9 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             case let .relayChanged(d, _):
                 // §4.6: record updated; registration, grant and phone_update need the app.
                 finishText(RelayChangeText.notificationBody(d.name), title: RelayChangeText.notificationTitle(d.name))
+            case let .relayUpdateHeld(d):
+                // §6.8: kept until the pairing is confirmed; then the app does the relay work.
+                finishText(RelayChangeText.heldNotificationBody(d.name))
             }
         } catch {
             log.notice("request not shown: \(String(describing: error), privacy: .public)")

@@ -137,8 +137,10 @@ extension AppGroupContainer {
         var all = desktops.load().filter { $0.id != d.id }
         all.append(d)
         try desktops.save(all)
-        // A fresh pairing supersedes a pending pair_revoke to the same desktop.
+        // A fresh pairing supersedes a pending pair_revoke to the same desktop,
+        // and anything kept from an earlier attempt.
         removeTombstone(id: d.id)
+        dropHeldRelayUpdate(desktopID: d.id)
     }
 
     /// Replaces a stored desktop in place (e.g. after a `relay_update`, §4.6).
@@ -150,20 +152,26 @@ extension AppGroupContainer {
         try desktops.save(all)
     }
 
-    /// A `phone_update` with the current features reached the desktop.
-    public func markFeaturesAnnounced(desktopID: String) {
-        guard var d = desktops.load().first(where: { $0.id == desktopID }), d.announcedFeatures != PhoneFeature.supported else { return }
+    /// A `phone_update` with the current features reached the desktop at `now`.
+    public func markFeaturesAnnounced(desktopID: String, now: Date = Date()) {
+        guard var d = desktops.load().first(where: { $0.id == desktopID }) else { return }
         d.announcedFeatures = PhoneFeature.supported
+        d.featuresAnnouncedAt = now
         try? replaceDesktop(d)
     }
 
-    public func markConfirmed(desktopID: String) {
+    /// The pairing is confirmed (direct `200` or `pair_ack`). A `relay_update` that
+    /// arrived before (§6.8) is applied now, so the app runs the relay-change flow
+    /// (the record is then `isRelayChangePending`); `now` is the revocation time
+    /// for relays that left the list.
+    public func markConfirmed(desktopID: String, now: Date = Date()) {
         let all = desktops.load().map { d -> DesktopRecord in
             var d = d
             if d.id == desktopID { d.confirmed = true }
             return d
         }
         try? desktops.save(all)
+        applyHeldRelayUpdate(desktopID: desktopID, now: now)
     }
 
     /// Forgets a desktop and its stored requests (decline, timeout, `pair_revoke` from it).
@@ -171,6 +179,7 @@ extension AppGroupContainer {
         try? desktops.save(desktops.load().filter { $0.id != id })
         pending.deleteAll(desktopID: id)
         forgetActivity(desktopID: id)
+        dropHeldRelayUpdate(desktopID: id)
     }
 
     /// Requests stay approvable only while their desktop is paired and confirmed;
@@ -188,6 +197,7 @@ extension AppGroupContainer {
         let all = desktops.load()
         let stale = all.filter { !$0.isConfirmed && now.timeIntervalSince($0.pairedAt) > Self.unconfirmedLifetime }
         if !stale.isEmpty { try? desktops.save(all.filter { d in !stale.contains { $0.id == d.id } }) }
+        for d in stale { dropHeldRelayUpdate(desktopID: d.id) }
         return stale
     }
 
@@ -247,6 +257,80 @@ public enum PairingConfirmation {
     }
 }
 
+// MARK: relay changes (§4.6, §6.8)
+
+/// §6.8: a verified, valid `relay_update` from a desktop whose pairing isn't
+/// confirmed yet (it overtook the `pair_ack`). Kept, newest only, until the
+/// pairing is confirmed (then applied) or dropped (declined, expired, removed).
+public struct HeldRelayUpdate: Codable, Hashable, Sendable {
+    /// The validated list, primary first (empty = no relay).
+    public var relays: [String]
+    /// `reply.endpoints`; replaces the stored ones when non-empty.
+    public var endpoints: [String]?
+    /// Envelope `ts`.
+    public var ts: Int64
+}
+
+extension AppGroupContainer {
+    var heldRelayUpdateStore: JSONFileStore<[String: HeldRelayUpdate]> {
+        .init(url: root.appendingPathComponent("held-relay-updates.json"))
+    }
+
+    public func heldRelayUpdate(desktopID: String) -> HeldRelayUpdate? { heldRelayUpdateStore.load()?[desktopID] }
+
+    /// The caller checks that it is newer than the one already kept.
+    func holdRelayUpdate(_ u: HeldRelayUpdate, desktopID: String) throws {
+        var all = heldRelayUpdateStore.load() ?? [:]
+        all[desktopID] = u
+        try heldRelayUpdateStore.save(all)
+    }
+
+    /// Applies the update kept for this desktop if its pairing is confirmed by now
+    /// (§6.8); returns the record after applying it. `now` dates the revocations.
+    @discardableResult
+    public func applyHeldRelayUpdate(desktopID: String, now: Date = Date()) -> DesktopRecord? {
+        guard let held = heldRelayUpdate(desktopID: desktopID),
+              let d = desktops.load().first(where: { $0.id == desktopID }), d.isConfirmed
+        else { return nil }
+        dropHeldRelayUpdate(desktopID: desktopID)
+        guard held.ts > d.relayUpdatedAt ?? 0 else { return nil }
+        return try? applyRelayUpdate(to: d, relays: held.relays, endpoints: held.endpoints, ts: held.ts,
+                                     revokeBefore: Int64(now.timeIntervalSince1970) + 1)
+    }
+
+    /// App activation: applies updates kept for desktops that were confirmed without
+    /// seeing them (the extension kept one just after the app confirmed the pairing).
+    @discardableResult
+    public func applyHeldRelayUpdates(now: Date = Date()) -> [DesktopRecord] {
+        (heldRelayUpdateStore.load() ?? [:]).keys.sorted().compactMap { applyHeldRelayUpdate(desktopID: $0, now: now) }
+    }
+
+    func dropHeldRelayUpdate(desktopID: String) {
+        guard var all = heldRelayUpdateStore.load(), all.removeValue(forKey: desktopID) != nil else { return }
+        try? heldRelayUpdateStore.save(all)
+    }
+
+    /// §4.6 "Applies it": stores the relay list and the endpoints (when given),
+    /// drops the grant, marks the move pending for the app, and queues grant
+    /// revocations at relays that left the list. Returns the stored record.
+    func applyRelayUpdate(to desktop: DesktopRecord, relays: [String], endpoints: [String]?, ts: Int64,
+                          revokeBefore: Int64) throws -> DesktopRecord {
+        var updated = desktop
+        updated.setRelays(relays)
+        if let endpoints, !endpoints.isEmpty { updated.endpoints = endpoints }
+        updated.grant = nil
+        updated.relayUpdatedAt = ts
+        updated.relayChangePending = true
+        try replaceDesktop(updated)
+
+        let kept = Set(relays.map(RelayManager.key))
+        for old in desktop.relays where !old.isEmpty && !kept.contains(RelayManager.key(old)) {
+            RelayManager.enqueueRevocation(container: self, relay: old, desktop: desktop.id, before: revokeBefore)
+        }
+        return updated
+    }
+}
+
 // MARK: unpairing (§4.5)
 
 /// What's kept of an unpaired desktop: only enough to deliver `pair_revoke`.
@@ -257,7 +341,12 @@ public struct Tombstone: Codable, Hashable, Sendable {
     public var sig: Data
     public var endpoints: [String]
     public var relay: String?
+    /// §6.8 backup relays (absent in tombstones from older builds).
+    public var backupRelays: [String]?
     public var unpairedAt: Date
+
+    /// Every relay, primary first: `pair_revoke` goes through each in order.
+    public var relays: [String] { relay.map { [$0] + (backupRelays ?? []) } ?? [] }
 }
 
 extension AppGroupContainer {
@@ -280,7 +369,8 @@ extension AppGroupContainer {
     public func unpair(desktopID: String, now: Date = Date()) -> Tombstone? {
         guard let d = desktops.load().first(where: { $0.id == desktopID }) else { return nil }
         removeDesktop(id: desktopID)
-        let t = Tombstone(id: d.id, kem: d.kem, sig: d.sig, endpoints: d.endpoints, relay: d.relay, unpairedAt: now)
+        let t = Tombstone(id: d.id, kem: d.kem, sig: d.sig, endpoints: d.endpoints, relay: d.relay,
+                          backupRelays: d.backupRelays, unpairedAt: now)
         saveTombstones(tombstones.filter { $0.id != d.id } + [t])
         return t
     }
@@ -302,6 +392,11 @@ public enum RelayChangeText {
         String(localized: "relay.changed.body", defaultValue: "Open Silo to keep receiving requests from \(name).")
     }
 
+    /// §6.8: a `relay_update` arrived before the pairing was confirmed (kept for then).
+    public static func heldNotificationBody(_ name: String) -> String {
+        String(localized: "relay.held.body", defaultValue: "Open Silo to finish setting up \(name).")
+    }
+
     /// App banner once the move is applied; `host` nil = the desktop stopped using a relay.
     public static func banner(_ name: String, host: String?) -> String {
         if let host {
@@ -312,7 +407,7 @@ public enum RelayChangeText {
     }
 }
 
-/// Delivers `pair_revoke` for tombstones (§4.5): endpoints then relay; `2xx` or a
+/// Delivers `pair_revoke` for tombstones (§4.5): endpoints then each relay; `2xx` or a
 /// final `4xx` (incl. `401`/`404` "already unknown") ends it; transient failures
 /// are retried on later runs, re-sealed with a fresh id and timestamp, for 7 days.
 public enum TombstoneDelivery {
@@ -330,7 +425,7 @@ public enum TombstoneDelivery {
                                                      from: identity, to: peer, now: Int64(now.timeIntervalSince1970))
             else { container.removeTombstone(id: t.id); continue }
             let target = DeliveryTarget(endpoints: t.endpoints.compactMap(URL.init(string:)),
-                                        relay: t.relay.flatMap(URL.init(string:)), desktopID: t.id)
+                                        relays: t.relays.compactMap(URL.init(string:)), desktopID: t.id)
             do {
                 _ = try await deliver(env, target)
                 container.removeTombstone(id: t.id)
