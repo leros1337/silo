@@ -17,7 +17,7 @@ A `-rc.1` style suffix makes a prerelease: no Homebrew/winget update, and
 | prepare | ubuntu | none | checks the tag format and that the commit is on `main`, writes the changelog |
 | test | ubuntu, macOS, Windows | none | `go mod verify`, vet, tests (`-race` except Windows), govulncheck |
 | build | ubuntu (linux, windows), macOS (darwin, cgo) | none | `make -C agent <os>-<arch>`, smoke test of native builds |
-| sign-macos | macOS | `release` env | Developer ID signature + notarization (only with `MACOS_SIGN=true`) |
+| sign-macos | macOS | `release` env | Developer ID signature + notarization of `silo-agent` and `SiloAgent.app` (the notification helper, stapled) (only with `MACOS_SIGN=true`) |
 | release | ubuntu | `release` env | archives, `checksums.txt`, its ed25519 signature, provenance attestation, GitHub release |
 | homebrew | ubuntu | `release` env | pushes `Formula/silo-agent.rb` to the tap |
 | winget | Windows | `release` env | `wingetcreate update --submit` |

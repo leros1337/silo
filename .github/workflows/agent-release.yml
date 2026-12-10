@@ -231,11 +231,16 @@ jobs:
         env:
           IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }} # "Developer ID Application: Name (TEAMID)"
         run: |
-          for f in bins/bin-darwin-*/silo-agent; do
-            chmod +x "$f"
+          for d in bins/bin-darwin-*; do
+            # artifact download drops the executable bit
+            chmod +x "$d/silo-agent" "$d"/SiloAgent.app/Contents/MacOS/*
             codesign --force --timestamp --options runtime --identifier pro.neechan.silo.agent \
-              --keychain "$KEYCHAIN" --sign "$IDENTITY" "$f"
-            codesign --verify --strict --verbose=2 "$f"
+              --keychain "$KEYCHAIN" --sign "$IDENTITY" "$d/silo-agent"
+            codesign --verify --strict --verbose=2 "$d/silo-agent"
+            # the notification helper; its identifier is the bundle's
+            codesign --force --timestamp --options runtime \
+              --keychain "$KEYCHAIN" --sign "$IDENTITY" "$d/SiloAgent.app"
+            codesign --verify --deep --strict --verbose=2 "$d/SiloAgent.app"
           done
 
       - name: Notarize
@@ -250,11 +255,14 @@ jobs:
           trap 'rm -f "$key"' EXIT
           for d in bins/bin-darwin-*; do
             zip="$RUNNER_TEMP/$(basename "$d").zip"
-            ditto -c -k --keepParent "$d/silo-agent" "$zip"
+            ditto -c -k --keepParent "$d" "$zip" # silo-agent and SiloAgent.app
             result=$(xcrun notarytool submit "$zip" --key "$key" --key-id "$ASC_KEY_ID" \
               --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json)
             echo "$result"
             [[ "$(jq -r .status <<<"$result")" == Accepted ]]
+            # A bundle can carry its ticket (a bare binary cannot), so the
+            # helper passes Gatekeeper offline too.
+            xcrun stapler staple "$d/SiloAgent.app"
           done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
