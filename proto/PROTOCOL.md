@@ -143,6 +143,112 @@ has unpaired.
 The envelope `id` is the request id. The phone must ignore requests where
 `now > expires`.
 
+#### 4.1.1 Actions: `ctx.action` (v1.1)
+
+An **action** is a named command the desktop owner defined in advance, which
+needs an SSH login to run: a command on a server (via `ssh`) or a git
+`pull` / `fetch` / `push` against an SSH remote (via `git`). A local caller (a
+person, a script, an AI coding agent) starts one by name with
+`silo-agent action run <name>`. The phone then shows **the exact command** next
+to the SSH login it authorises, so the user approves "run
+`git -C /srv/app pull --ff-only` on prod", not only "log in to prod".
+
+Actions add no envelope kind. The login that the command needs is an ordinary
+`sign_request` whose `ctx` carries:
+
+```json
+"action": {
+  "name": "prod-pull",
+  "via": "ssh",
+  "host": "prod",
+  "user": "deploy",
+  "host_key": "SHA256:…",
+  "argv": ["git", "-C", "/srv/app", "pull", "--ff-only"],
+  "caller": { "pid": 4242, "name": "silo-agent", "chain": ["silo-agent", "claude", "zsh"] }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Action name: 1–64 of `a-z 0-9 . _ -`, starting with a letter or digit. |
+| `via` | `ssh`: run `argv` on `host` over SSH. `git`: run `argv` (`git pull`, `git fetch` or `git push` …) locally in `dir`; git reaches its SSH remote through this login. |
+| `host`, `user` | The SSH destination as the user named it, or the git remote's host; and the login user. |
+| `host_key` | Fingerprint (§8) of the server host key the desktop pinned when the action was added. |
+| `argv` | The exact argument vector: the remote command (`ssh`, sent to the server shell-quoted) or the local git command (`git`). At most 64 elements, 4096 bytes. |
+| `dir` | Absolute repository path (`via: git` only; absent for `ssh`). |
+| `caller` | The local process that asked to run the action (as `ctx.process`). |
+
+All fields except `dir` and `caller` are required when `action` is present.
+
+**Desktop.**
+
+- Actions live in the desktop's action list (`actions.json`, mode 0600), added
+  with `silo-agent action add`, which resolves the destination with `ssh -G`,
+  pins the server's host key from `known_hosts` (or `--host-key`) and records
+  absolute `ssh` / `git` paths. Destinations behind `ProxyJump` /
+  `ProxyCommand` are refused. `silo-agent action run` asks the running agent to
+  start one by name (agent extension `silo-run@neechan.pro`); callers cannot
+  pass a command, arguments or a host.
+- The **agent process itself** spawns the command. It serves that child, and
+  only that child, a one-shot SSH agent socket (in a 0700 directory; a Windows
+  named pipe for the user; peers that are not the child or its descendants are
+  refused) which lists only the action's key and adds `ctx.action` to its
+  signatures. The agent's normal socket never sets `ctx.action`, so no other
+  process can attach an action to its own login.
+- ssh reads **no ssh config** (`-F none`), so nothing in the user's config can
+  add keys, proxies, forwardings or a shared connection, and a denied login
+  can't fall back to a key on disk. It gets: a `known_hosts` file holding only
+  the pinned key (`HostKeyAlias`, `HostKeyAlgorithms` of that key,
+  `StrictHostKeyChecking=yes`), the action key only (`IdentitiesOnly`,
+  `IdentityAgent` = the one-shot socket), public-key authentication only,
+  `BatchMode`, `ControlMaster=no`, `ControlPath=none`, `ForwardAgent=no`,
+  `ClearAllForwardings=yes`, `PermitLocalCommand=no`, `RequestTTY=no`.
+- `via: git` runs `git` with `GIT_SSH_COMMAND` set to that ssh,
+  `GIT_ALLOW_PROTOCOL=ssh` (no other transport, so no login-less fetch) and no
+  inherited `GIT_*` variables. Only `pull`, `fetch` and `push` are allowed,
+  with no git options before the subcommand: each needs the login, so nothing
+  runs before the user approves.
+- Each run may make a limited number of logins (default 1 for `ssh`, 3 for
+  `git`, configurable), has a time limit (default 10 minutes, approval
+  included) and ends with its whole process group. Each run writes audit lines
+  (action, caller, logins, exit status) to the agent log.
+- `silo-agent action run` prints the child's output (the last 256 KiB) and
+  exits with its status (`--json` for the full result).
+
+**Phone.**
+
+- Shows the action as the primary description: "**Mac Studio** wants to run
+  `git -C /srv/app pull --ff-only` on **prod** as **deploy**", with `caller`
+  as a secondary line, together with the classification of `data` (§7), which
+  stays authoritative for *where* the signature logs in.
+- Cross-checks the action against `data`: it must be SSH user auth, its user
+  must equal `action.user`, and the server host key (hostbound data, else
+  `session_bind`) must match `action.host_key`. On a mismatch, or when the host
+  key is unknown, it shows the request as a plain login with a warning and
+  **without** the action, never as the action.
+- An approval is a normal `sign_response`; nothing else is sent.
+
+**What this guarantees.** The approval gates the login, so a caller can't run
+an action on the server without the user seeing its command first, a denial
+leaves ssh no other way in, and a caller that uses the agent socket directly
+gets a plain, actionless login request. `ctx.action` is still desktop-supplied:
+code that can replace `silo-agent` or its action list as the same user can show
+one command and run another. To have the server enforce the command, restrict
+the action's key in `authorized_keys`, e.g.
+`restrict,command="git -C /srv/app pull --ff-only" ecdsa-sha2-nistp256 AAAA…`
+(`silo-agent action add` prints this line).
+
+**Compatibility.** Apps that predate this section ignore the unknown `action`
+field and show a plain login. Phones that support it list `"action"` in an
+optional `features` array in `pair_confirm` and `phone_update` (§4.3, §4.4);
+desktops keep only features they know. `silo-agent action add` and `run` warn
+when the phone holding the action's key does not list it.
+
+> Planned: actions that need no SSH login (local scripts) would need their own
+> approval message (`action_approve`). An approval like that is enforced by
+> nothing but the desktop, and needs a relay update for the new kind, so it is
+> left out of v1.1.
+
 ### 4.2 `sign_response` (phone → desktop)
 
 Envelope `id` **equals** the request id.
