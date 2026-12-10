@@ -70,6 +70,8 @@ silo-agent keys --email you@example.com                          # public keys +
 silo-agent status
 silo-agent restart                                               # restart the login service (after an update or a config change)
 silo-agent relay set https://relay.example.com|off               # move desktop + phones to another relay (no re-pairing)
+silo-agent action add NAME --git DIR -- git pull                 # a command the phone shows before you approve (see Actions)
+silo-agent action run NAME [--json]
 ```
 
 Config lives in `~/Library/Application Support/silo` (macOS), `%AppData%\silo`
@@ -219,6 +221,53 @@ Host github.com
 With `IdentitiesOnly yes`, only that key is offered and signed. This behaviour
 is pinned by end-to-end tests against an in-process SSH server using both the
 x/crypto client and the real `ssh` binary.
+
+### Actions: commands approved on the phone
+
+An action is a saved SSH command, or `git pull|fetch|push` in one repository. When it
+runs, the phone's approval shows the exact command, the host or repository, and the key
+(PROTOCOL.md §4.1.1).
+
+```sh
+# git: runs in DIR against its SSH remote (--remote, default origin)
+silo-agent action add app-pull --git ~/src/app -- git pull --ff-only
+# ssh: DEST as you would pass it to ssh
+silo-agent action add web-restart --ssh deploy@web1 -- sudo systemctl restart web
+
+silo-agent action run app-pull            # prints the command's output, exits with its status
+silo-agent action run app-pull --json     # {"exit":0,"output":"<base64>","logins":1}; adds "truncated" and "error" when set
+silo-agent action list
+silo-agent action show app-pull           # details and an authorized_keys line that pins the command
+silo-agent action remove app-pull
+```
+
+Flags for `add`:
+
+| Flag | Meaning |
+|---|---|
+| `--key NAME\|SHA256:...` | Phone key that logs in. Defaults to the only key. |
+| `--host-key 'TYPE BASE64'` | Pin this server host key. Default: taken from `known_hosts` when the action is added. |
+| `--timeout 10m` | Time limit for a run, approval included. |
+| `--max-logins N` | SSH logins one run may make. Default 1 for ssh, 3 for git. |
+
+How a run works:
+- **The agent runs the command itself.** `silo-agent action run` asks the running
+  agent, so `silo-agent start` or the login service must be up.
+- **One key, one run:** ssh and git get a one-shot agent socket (a named pipe on
+  Windows) that offers only the action's key. Only processes started by that run can
+  use it.
+- **Pinned server:** ssh runs with `-F none`, so your `~/.ssh/config` doesn't apply, and
+  the pinned host key is used. The ssh log is added to the output.
+- **Limits:** logins beyond `--max-logins` are refused. At the timeout, the run and
+  every process it started are stopped.
+- **The phone checks the request:** it compares the action with the signed SSH login
+  data and the server's host key. If they don't match, it warns that the action doesn't
+  match the login and tells you to treat it as a plain login.
+
+With the `authorized_keys` line from `action show`, the server runs only that command
+for that key, so use a separate key for normal logins. An iPhone app without action
+support shows a plain login. `action add` warns about that, and the phone tells the
+agent which features it supports.
 
 ### Unpairing
 
