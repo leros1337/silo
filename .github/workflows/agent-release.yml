@@ -99,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false # report every OS
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, macos-26, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -144,10 +144,8 @@ jobs:
           - { goos: windows, goarch: amd64, runner: ubuntu-24.04, native: false }
           - { goos: windows, goarch: arm64, runner: ubuntu-24.04, native: false }
           # cgo (Keychain via Security.framework) needs the macOS SDK
-          - { goos: darwin, goarch: arm64, runner: macos-15, native: true }
-          # Native on Intel: a second macos-15 (arm64) job sometimes never gets
-          # a runner and is cancelled after 15 minutes.
-          - { goos: darwin, goarch: amd64, runner: macos-15-intel, native: true }
+          - { goos: darwin, goarch: arm64, runner: macos-26, native: true }
+          - { goos: darwin, goarch: amd64, runner: macos-26, native: false }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
@@ -192,7 +190,7 @@ jobs:
     name: Sign and notarize macOS
     needs: [prepare, build]
     if: vars.MACOS_SIGN == 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     environment: release
     permissions: {}
