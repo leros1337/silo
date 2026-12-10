@@ -12,16 +12,18 @@ struct ConnectionIndicator: View {
 
     var body: some View {
         let relays = model.connection?.relaysConnected ?? false
+        // Nothing to check yet (no desktop uses a relay): an outline, not an error.
+        let idle = model.connection.map { !$0.usesRelays } ?? false
         Button {
             Task { await model.retryConnection() }
         } label: {
-            Image(systemName: "cloud.fill")
+            Image(systemName: idle ? "cloud" : "cloud.fill")
                 .foregroundStyle(relays ? .green : .gray)
                 .imageScale(.medium)
                 .symbolEffect(.pulse, isActive: model.checkingConnection)
         }
         .disabled(model.checkingConnection)
-        .accessibilityLabel(Text(relays ? "Relay connected" : "Relay not connected"))
+        .accessibilityLabel(Text(idle ? "No desktop uses a relay yet" : relays ? "Relay connected" : "Relay not connected"))
         .accessibilityHint(Text("Checks the connection and retries the relay"))
         .accessibilityIdentifier("connection-indicator")
     }

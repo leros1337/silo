@@ -97,6 +97,10 @@ public struct ConnectionSnapshot: Sendable, Equatable {
     /// The cloud (§6.8): every confirmed desktop that uses relays reaches at least
     /// one of them (`GET /v1/health`), so a dead backup alone doesn't count. False
     /// when no desktop uses a relay.
+    /// Some confirmed desktop uses a relay; without one (e.g. a fresh install)
+    /// there's nothing for the cloud to report.
+    public var usesRelays: Bool { desktops.values.contains { !$0.relays.isEmpty } }
+
     public var relaysConnected: Bool {
         let using = desktops.values.filter { !$0.relays.isEmpty }
         return !using.isEmpty && using.allSatisfy(\.hasReachableRelay)
