@@ -51,6 +51,9 @@ type SignContext struct {
 	Desktop     string       `json:"desktop,omitempty"`
 	Process     *Process     `json:"process,omitempty"`
 	SessionBind *SessionBind `json:"session_bind,omitempty"`
+	// Action is the command this login runs (§4.1.1); set only by the agent's
+	// per-run socket, never by its normal one.
+	Action *Action `json:"action,omitempty"`
 }
 
 // Process describes the local client that asked for the signature.
@@ -135,13 +138,16 @@ type PairConfirm struct {
 	// Grant lets this desktop wake the phone through the relay (§6.5); absent
 	// when the phone could not register with a relay.
 	Grant *Grant `json:"grant,omitempty"`
+	// Features lists optional protocol features the phone supports (e.g. FeatureAction).
+	Features []string `json:"features,omitempty"`
 }
 
 // PhoneUpdate is the §4.4 payload.
 type PhoneUpdate struct {
-	Phone PhoneInfo `json:"phone"`
-	Keys  []KeyInfo `json:"keys"`
-	Grant *Grant    `json:"grant,omitempty"`
+	Phone    PhoneInfo `json:"phone"`
+	Keys     []KeyInfo `json:"keys"`
+	Grant    *Grant    `json:"grant,omitempty"`
+	Features []string  `json:"features,omitempty"`
 }
 
 // PairPayload is what the pairing link (§5) carries. The JSON tags are only

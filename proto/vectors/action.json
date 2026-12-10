@@ -1,0 +1,13 @@
+{
+  "description": "Silo §4.1.1 action command lines: argv joined for the remote POSIX shell (and for display on the phone). Plain words of [A-Za-z0-9_@%+=:,./-] stay as they are; anything else is single-quoted, with ' written as '\\''.",
+  "quoting": [
+    { "argv": ["git", "-C", "/srv/app", "pull", "--ff-only"], "command": "git -C /srv/app pull --ff-only" },
+    { "argv": ["git", "-C", "/srv/my app", "pull"], "command": "git -C '/srv/my app' pull" },
+    { "argv": ["echo", ""], "command": "echo ''" },
+    { "argv": ["echo", "it's"], "command": "echo 'it'\\''s'" },
+    { "argv": ["sh", "-c", "make deploy && echo $HOME"], "command": "sh -c 'make deploy && echo $HOME'" },
+    { "argv": ["ls", "~", "*", "a;b"], "command": "ls '~' '*' 'a;b'" },
+    { "argv": ["systemctl", "restart", "app@1.service"], "command": "systemctl restart app@1.service" },
+    { "argv": ["printf", "%s\n", "ü"], "command": "printf '%s\n' 'ü'" }
+  ]
+}
