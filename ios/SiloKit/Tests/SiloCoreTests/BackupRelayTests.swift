@@ -336,6 +336,9 @@ struct BackupRelayConnectionTests {
         #expect(s.desktops["N"]?.relay == .noRelay && s.desktops["N"]?.relays == [])
         let none = await ConnectionChecker.check(desktops: [desktop("N", relays: [])], network: .wifi, probe: p.probe, at: at)
         #expect(!none.relaysConnected, "false when no desktop uses a relay")
+        #expect(s.usesRelays && !none.usesRelays, "the cloud shows 'nothing to check' instead of an error")
+        let empty = await ConnectionChecker.check(desktops: [], network: .wifi, probe: p.probe, at: at)
+        #expect(!empty.usesRelays, "fresh install: no desktop paired")
     }
 
     @Test func presenceIsCheckedAtEachRelay() async {
