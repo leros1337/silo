@@ -385,6 +385,19 @@ func TestPhoneUpdate(t *testing.T) {
 	if len(p.Keys) != 2 || p.Grant == nil || p.Grant.IAT != f.now.Unix() || !p.PairedAt.Equal(before.PairedAt) {
 		t.Fatalf("after update %+v", p)
 	}
+	if p.Supports(msg.FeatureAction) {
+		t.Fatal("phone announced no features")
+	}
+	// §4.1.1: a phone that shows actions says so; unknown features are dropped.
+	f.phone.Features = []string{msg.FeatureAction, "teleport"}
+	f.now = f.now.Add(time.Minute)
+	env, _ = f.phone.PhoneUpdate(f.desktop.ID())
+	if code := f.post(env); code != http.StatusAccepted {
+		t.Fatalf("update with features: %d", code)
+	}
+	if p, _ = f.store.Get(f.phone.ID()); !p.Supports(msg.FeatureAction) || len(p.Features) != 1 {
+		t.Fatalf("features %q", p.Features)
+	}
 	// An update claiming another phone id is rejected.
 	info := f.phone.Info()
 	info.ID = "AAAAAAAAAAAAAAAAAAAAAA"

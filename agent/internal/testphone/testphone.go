@@ -119,7 +119,9 @@ type Phone struct {
 	// NoGrant simulates a phone that could not register with a relay: its
 	// pair_confirm / phone_update carry no push grant.
 	NoGrant bool
-	Keys    []*Key
+	// Features are the optional protocol features it announces (e.g. msg.FeatureAction).
+	Features []string
+	Keys     []*Key
 	// Decide picks the user's answer (default: Approve).
 	Decide func(msg.SignRequest) Decision
 	// Now is the clock (default time.Now).
@@ -285,7 +287,7 @@ func (p *Phone) PairConfirm(pl msg.PairPayload) (*proto.Envelope, error) {
 	if err != nil {
 		return nil, err
 	}
-	pt, err := json.Marshal(msg.PairConfirm{Secret: pl.Secret, Phone: p.Info(), Keys: p.KeyInfos(), Grant: g})
+	pt, err := json.Marshal(msg.PairConfirm{Secret: pl.Secret, Phone: p.Info(), Keys: p.KeyInfos(), Grant: g, Features: p.Features})
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +315,7 @@ func (p *Phone) PhoneUpdate(desktopID string) (*proto.Envelope, error) {
 	if err != nil {
 		return nil, err
 	}
-	pt, err := json.Marshal(msg.PhoneUpdate{Phone: p.Info(), Keys: p.KeyInfos(), Grant: g})
+	pt, err := json.Marshal(msg.PhoneUpdate{Phone: p.Info(), Keys: p.KeyInfos(), Grant: g, Features: p.Features})
 	if err != nil {
 		return nil, err
 	}

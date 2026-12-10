@@ -52,6 +52,9 @@ func (p Paths) Identity() string { return filepath.Join(p.Dir, "identity.json") 
 func (p Paths) Phones() string   { return filepath.Join(p.Dir, "phones.json") }
 func (p Paths) Pairing() string  { return filepath.Join(p.Dir, "pairing.json") }
 
+// Actions lists the commands `silo-agent action run` may start (§4.1.1).
+func (p Paths) Actions() string { return filepath.Join(p.Dir, "actions.json") }
+
 // Tombstones lists unpaired phones still to be told (pair_revoke, §4.5).
 func (p Paths) Tombstones() string { return filepath.Join(p.Dir, "tombstones.json") }
 

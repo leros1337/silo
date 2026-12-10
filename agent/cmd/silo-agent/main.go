@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/leros1337/silo/agent/internal/actions"
 	"github.com/leros1337/silo/agent/internal/config"
 	"github.com/leros1337/silo/agent/internal/identity"
 	"github.com/leros1337/silo/agent/internal/secretstore"
@@ -36,6 +37,8 @@ commands:
   keys      print public keys and git / ssh setup hints
   unpair    remove a paired phone: unpair <phone id or name>
   relay     move to another relay without re-pairing: relay set <url|off>
+  action    named commands that need an SSH login; the phone shows the command:
+            action add | run | list | show | remove  (see: action help)
   service   start at login: service install [--set-env] | uninstall | status | restart
   update    install the latest signed release (Linux; --check reports on any OS)
   ssh-config  point ~/.ssh/config at the agent: ssh-config install [--host P]... | uninstall | status
@@ -47,6 +50,10 @@ commands:
 `
 
 func main() {
+	// Hidden: git's ssh for actions on Windows (see actions.SSHPipe).
+	if len(os.Args) > 1 && os.Args[1] == actions.SSHPipeCommand {
+		os.Exit(actions.SSHPipe(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	os.Exit(runMain(os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -106,7 +113,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 		"init": cmdInit, "start": cmdStart, "run": cmdStart, "restart": cmdRestart, "pair": cmdPair, "status": cmdStatus,
 		"keys": cmdKeys, "unpair": cmdUnpair, "version": cmdVersion, "service": cmdService,
 		"update": cmdUpdate, "ssh-config": cmdSSHConfig, "path": cmdPath,
-		"relay": cmdRelay,
+		"relay": cmdRelay, "action": cmdAction,
 	}
 	cmd, ok := cmds[rest[0]]
 	if !ok {
@@ -116,6 +123,10 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 	if err := cmd(e, rest[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
+		}
+		var code exitCode
+		if errors.As(err, &code) {
+			return int(code)
 		}
 		var ue usageError
 		if errors.As(err, &ue) {
