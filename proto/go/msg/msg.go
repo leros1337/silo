@@ -210,5 +210,8 @@ const ReasonUnpaired = "unpaired"
 // refers to the new relay).
 type RelayUpdate struct {
 	Relay string `json:"relay,omitempty"`
-	Reply Reply  `json:"reply"`
+	// Relays is the whole list, primary first (v1.2, §6.8). Absent means
+	// [Relay], or none when Relay is empty too. Use List to read it.
+	Relays []string `json:"relays,omitempty"`
+	Reply  Reply    `json:"reply"`
 }
