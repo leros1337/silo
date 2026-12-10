@@ -1,0 +1,219 @@
+import Foundation
+import SiloProtocol
+
+/// What the phone is connected through (from NWPathMonitor in the app).
+public enum NetworkKind: String, Sendable, Equatable {
+    case unknown, offline, wifi, cellular, wired, other
+}
+
+/// A desktop over its own endpoints (§6.1 `GET /v1/health`).
+public enum DirectStatus: Sendable, Equatable {
+    /// The first endpoint, in order, that answered with this desktop's id.
+    case reachable(endpoint: URL, latency: Duration)
+    /// It has endpoints, but none answered as this desktop.
+    case unreachable
+    /// Paired without endpoints.
+    case noEndpoints
+}
+
+/// Whether the desktop holds its WebSocket at its relay (v1.1
+/// `GET /v1/relay/{desktopId}/status`).
+public enum RelayPresence: Sendable, Equatable {
+    case connected
+    case notConnected
+    /// The relay answered its health check but not this question (an older relay, an error).
+    case unknown
+    /// The relay itself does not answer.
+    case relayDown
+    /// The desktop uses no relay.
+    case noRelay
+}
+
+public struct DesktopConnection: Sendable, Equatable {
+    public var direct: DirectStatus
+    /// The endpoint that answered is a Tailscale address.
+    public var viaTailnet: Bool
+    public var relay: RelayPresence
+
+    public init(direct: DirectStatus, viaTailnet: Bool, relay: RelayPresence) {
+        self.direct = direct; self.viaTailnet = viaTailnet; self.relay = relay
+    }
+
+    public var isReachableDirectly: Bool {
+        if case .reachable = direct { return true }
+        return false
+    }
+}
+
+public struct RelayHealth: Sendable, Equatable, Identifiable {
+    public var url: URL
+    public var reachable: Bool
+    public var id: URL { url }
+
+    public init(url: URL, reachable: Bool) { self.url = url; self.reachable = reachable }
+}
+
+/// One round of checks: the indicator and the details sheet show it.
+public struct ConnectionSnapshot: Sendable, Equatable {
+    public var network: NetworkKind
+    /// Every relay a confirmed desktop uses, in first-use order.
+    public var relays: [RelayHealth]
+    /// Confirmed desktops by id.
+    public var desktops: [String: DesktopConnection]
+    public var checkedAt: Date
+
+    public init(network: NetworkKind, relays: [RelayHealth], desktops: [String: DesktopConnection], checkedAt: Date) {
+        self.network = network; self.relays = relays; self.desktops = desktops; self.checkedAt = checkedAt
+    }
+
+    /// Every relay in use answers `GET /v1/health`.
+    public var relaysConnected: Bool { !relays.isEmpty && relays.allSatisfy(\.reachable) }
+}
+
+/// The network calls behind a check; `ConnectionProbe.live` in the app, fakes in tests.
+public struct ConnectionProbe: Sendable {
+    /// Round trip when the endpoint answers as this desktop, else nil.
+    public var desktopHealth: @Sendable (_ endpoint: URL, _ desktopID: String) async -> Duration?
+    public var relayHealth: @Sendable (_ relay: URL) async -> Bool
+    public var desktopPresence: @Sendable (_ relay: URL, _ desktopID: String) async -> RelayPresence
+
+    public init(desktopHealth: @escaping @Sendable (URL, String) async -> Duration?,
+                relayHealth: @escaping @Sendable (URL) async -> Bool,
+                desktopPresence: @escaping @Sendable (URL, String) async -> RelayPresence) {
+        self.desktopHealth = desktopHealth; self.relayHealth = relayHealth; self.desktopPresence = desktopPresence
+    }
+
+    /// Desktops through `DeliveryClient` (2 s per endpoint); relays through a
+    /// `RelayClient` signed with the phone's identity.
+    public static func live(delivery: DeliveryClient, identity: any TransportIdentity) -> ConnectionProbe {
+        ConnectionProbe(
+            desktopHealth: { await delivery.health(of: $0, desktopID: $1) },
+            relayHealth: { relay in
+                do { try await RelayClient(baseURL: relay, identity: identity).health(); return true } catch { return false }
+            },
+            desktopPresence: { relay, id in
+                do {
+                    return try await RelayClient(baseURL: relay, identity: identity).desktopConnected(id) ? .connected : .notConnected
+                } catch {
+                    return .unknown
+                }
+            })
+    }
+}
+
+public enum ConnectionChecker {
+    /// Checks confirmed desktops: each one's endpoints in order (desktops in
+    /// parallel), each relay in use once, and each desktop's presence at its
+    /// relay when that relay answers. Offline, nothing is sent.
+    public static func check(desktops all: [DesktopRecord], network: NetworkKind, probe: ConnectionProbe,
+                             at: Date = Date()) async -> ConnectionSnapshot {
+        let desktops = all.filter(\.isConfirmed)
+        var relayOrder: [String] = []
+        var relayURLs: [String: URL] = [:]
+        for d in desktops {
+            guard let raw = d.relay, !raw.isEmpty, let url = URL(string: RelayManager.key(raw)) else { continue }
+            let key = RelayManager.key(raw)
+            if relayURLs[key] == nil { relayOrder.append(key); relayURLs[key] = url }
+        }
+        let online = network != .offline
+
+        var relayUp: [String: Bool] = [:]
+        if online {
+            await withTaskGroup(of: (String, Bool).self) { group in
+                for (key, url) in relayURLs { group.addTask { (key, await probe.relayHealth(url)) } }
+                for await (key, up) in group { relayUp[key] = up }
+            }
+        }
+
+        var result: [String: DesktopConnection] = [:]
+        await withTaskGroup(of: (String, DesktopConnection).self) { group in
+            for d in desktops {
+                let relayKey = d.relay.flatMap { $0.isEmpty ? nil : RelayManager.key($0) }
+                let relay = relayKey.flatMap { relayURLs[$0] }
+                let up = relayKey.flatMap { relayUp[$0] } ?? false
+                group.addTask {
+                    (d.id, await check(d, relay: relay, relayUp: up, online: online, probe: probe))
+                }
+            }
+            for await (id, c) in group { result[id] = c }
+        }
+        let relays = relayOrder.map { RelayHealth(url: relayURLs[$0]!, reachable: relayUp[$0] ?? false) }
+        return ConnectionSnapshot(network: network, relays: relays, desktops: result, checkedAt: at)
+    }
+
+    private static func check(_ d: DesktopRecord, relay: URL?, relayUp: Bool, online: Bool,
+                              probe: ConnectionProbe) async -> DesktopConnection {
+        let endpoints = d.endpoints.filter { PairingInvite.isDesktopEndpoint($0) }.compactMap(URL.init(string:))
+        var direct: DirectStatus = endpoints.isEmpty ? .noEndpoints : .unreachable
+        var viaTailnet = false
+        if online {
+            for e in endpoints {
+                if let latency = await probe.desktopHealth(e, d.id) {
+                    direct = .reachable(endpoint: e, latency: latency)
+                    viaTailnet = e.host.map { TailscaleAddress.matches(host: $0) } ?? false
+                    break
+                }
+            }
+        }
+        let presence: RelayPresence
+        if let relay {
+            presence = relayUp ? await probe.desktopPresence(relay, d.id) : .relayDown
+        } else {
+            presence = .noRelay
+        }
+        return DesktopConnection(direct: direct, viaTailnet: viaTailnet, relay: presence)
+    }
+}
+
+// MARK: last seen
+
+/// When this phone last heard from a desktop and last reached it. Kept in the
+/// app group: the notification extension records requests too.
+public struct DesktopActivity: Codable, Sendable, Equatable {
+    /// The last `sign_request` from the desktop that this phone accepted.
+    public var lastRequest: Date?
+    /// The last envelope this phone delivered to it (a response or an update).
+    public var lastDelivery: Date?
+    /// That delivery went through the relay rather than straight to the desktop.
+    public var lastDeliveryViaRelay: Bool?
+
+    public init(lastRequest: Date? = nil, lastDelivery: Date? = nil, lastDeliveryViaRelay: Bool? = nil) {
+        self.lastRequest = lastRequest; self.lastDelivery = lastDelivery; self.lastDeliveryViaRelay = lastDeliveryViaRelay
+    }
+}
+
+extension AppGroupContainer {
+    var activityStore: JSONFileStore<[String: DesktopActivity]> { .init(url: root.appendingPathComponent("activity.json")) }
+
+    public func activities() -> [String: DesktopActivity] { activityStore.load() ?? [:] }
+
+    public func activity(desktopID: String) -> DesktopActivity? { activities()[desktopID] }
+
+    public func recordRequest(desktopID: String, at: Date) {
+        updateActivity(desktopID) { $0.lastRequest = max(at, $0.lastRequest ?? at) }
+    }
+
+    public func recordDelivery(desktopID: String, viaRelay: Bool, at: Date) {
+        updateActivity(desktopID) { a in
+            guard at >= (a.lastDelivery ?? at) else { return }
+            a.lastDelivery = at
+            a.lastDeliveryViaRelay = viaRelay
+        }
+    }
+
+    func forgetActivity(desktopID: String) {
+        var all = activities()
+        guard all.removeValue(forKey: desktopID) != nil else { return }
+        try? activityStore.save(all)
+    }
+
+    /// Read-modify-write; the app and the extension rarely write at once, and
+    /// losing one timestamp then is harmless.
+    private func updateActivity(_ id: String, _ change: (inout DesktopActivity) -> Void) {
+        var all = activities()
+        var a = all[id] ?? DesktopActivity()
+        change(&a)
+        all[id] = a
+        try? activityStore.save(all)
+    }
+}

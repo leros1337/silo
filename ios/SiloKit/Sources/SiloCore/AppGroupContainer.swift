@@ -170,6 +170,7 @@ extension AppGroupContainer {
     public func removeDesktop(id: String) {
         try? desktops.save(desktops.load().filter { $0.id != id })
         pending.deleteAll(desktopID: id)
+        forgetActivity(desktopID: id)
     }
 
     /// Requests stay approvable only while their desktop is paired and confirmed;

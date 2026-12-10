@@ -197,6 +197,20 @@ public struct RelayClient: RelayAPI {
         _ = try await send("POST", ["v1", "phones", "claim", "confirm"], body: encode(Body(nonce: nonce)), signed: true)
     }
 
+    /// `GET /v1/health` (unauthenticated): returns when the relay answers 2xx.
+    public func health() async throws(RelayError) {
+        _ = try await send("GET", ["v1", "health"], body: nil, signed: false)
+    }
+
+    /// v1.1 `GET /v1/relay/{desktopId}/status` (phone-authenticated): whether the
+    /// desktop's WebSocket is attached right now. A relay without the endpoint
+    /// answers 404 (`.http(404)`): the caller treats that as unknown.
+    public func desktopConnected(_ desktopID: String) async throws(RelayError) -> Bool {
+        struct Status: Decodable { var connected: Bool }
+        let data = try await send("GET", ["v1", "relay", desktopID, "status"], body: nil, signed: true)
+        do { return try JSONDecoder().decode(Status.self, from: data).connected } catch { throw .badResponse }
+    }
+
     private func encode(_ v: some Encodable) throws(RelayError) -> Data {
         do { return try JSONEncoder.silo.encode(v) } catch { throw .badResponse }
     }

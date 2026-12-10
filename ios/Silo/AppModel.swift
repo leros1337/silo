@@ -1,5 +1,6 @@
 import Foundation
 import LocalAuthentication
+import Network
 import Observation
 import OSLog
 import SiloCore
@@ -33,6 +34,12 @@ final class AppModel {
     /// Relays "Reset Silo" couldn't reach: the reset stopped so their registration
     /// can still be deleted later; Settings offers "Reset Anyway".
     var resetUnreachableRelays: [String] = []
+    /// The last connection check (indicator, details sheet, desktop rows).
+    private(set) var connection: ConnectionSnapshot?
+    private(set) var checkingConnection = false
+    private(set) var network: NetworkKind = .unknown
+    /// Last request from / last delivery to each desktop.
+    private(set) var activity: [String: DesktopActivity] = [:]
 
     // Settings (app-group defaults).
     var reuseMinutes: Int { didSet { defaults.set(reuseMinutes, forKey: "reuseMinutes"); authCache.reuseWindow = TimeInterval(reuseMinutes * 60) } }
@@ -54,6 +61,7 @@ final class AppModel {
     /// Background `silo_claim` pushes land here (§6.5 token reclaim).
     @ObservationIgnored let claimInbox = ClaimNonceInbox()
     @ObservationIgnored private var relaySyncRunning = false
+    @ObservationIgnored private let pathMonitor = NWPathMonitor()
     @ObservationIgnored private var relaySyncAgain = false
 
     init() {
@@ -69,6 +77,7 @@ final class AppModel {
         loadIdentity()
         defaults.removeObject(forKey: "relayOverride") // §6.4: the relay is the desktop's choice
         refresh()
+        startNetworkMonitor()
     }
 
     private func loadIdentity() {
@@ -110,7 +119,51 @@ final class AppModel {
         // §4.1: only requests from paired, confirmed desktops are approvable.
         pending = (try? container.approvableRequests(now: now)) ?? []
         pendingUnpairs = container.tombstones.count
+        activity = container.activities()
         if let p = presentedRequest, !pending.contains(where: { $0.id == p.id }) { presentedRequest = nil }
+    }
+
+    // MARK: connection status
+
+    private func startNetworkMonitor() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let kind = NetworkKind(path)
+            Task { @MainActor in self?.networkChanged(kind) }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "silo.network"))
+    }
+
+    private func networkChanged(_ kind: NetworkKind) {
+        guard kind != network else { return }
+        let first = network == .unknown
+        network = kind
+        // The first report only says what the activation check already uses.
+        if !first { Task { await refreshConnection() } }
+    }
+
+    /// Checks Tailscale (paired desktops' health), the relays in use and each
+    /// desktop's presence at its relay. Called while the app is visible only:
+    /// on activation, every 30 s, on network changes and on pull-to-refresh.
+    func refreshConnection() async {
+        guard let identity, !checkingConnection else { return }
+        checkingConnection = true
+        defer { checkingConnection = false }
+        connection = await ConnectionChecker.check(desktops: container.desktops.load(), network: network,
+                                                   probe: .live(delivery: delivery, identity: identity))
+        activity = container.activities()
+    }
+
+    /// The cloud button: check the connection again and retry what activation
+    /// retries (relay registrations and grants, queued revocations and unpairs).
+    func retryConnection() async {
+        async let sync: Void = relaySync()
+        await refreshConnection()
+        await sync
+    }
+
+    private func recordDelivery(_ outcome: DeliveryOutcome, to desktopID: String) {
+        container.recordDelivery(desktopID: desktopID, viaRelay: outcome.viaRelay, at: Date())
+        activity = container.activities()
     }
 
     func summary(for p: PendingRequest) -> RequestSummary {
@@ -378,7 +431,7 @@ final class AppModel {
     private func send(_ env: Envelope, for p: PendingRequest) async throws {
         guard let responder else { return }
         let target = try responder.target(for: p)
-        _ = try await delivery.deliver(env, to: target)
+        recordDelivery(try await delivery.deliver(env, to: target), to: p.desktopID)
         finish(p)
     }
 
@@ -585,7 +638,7 @@ final class AppModel {
         do {
             let env = try Pairing.updateEnvelope(desktop: d, identity: identity, phone: phoneInfo.record(for: identity),
                                                  keys: keys.map(\.record), now: now)
-            _ = try await delivery.deliver(env, to: Pairing.target(desktop: d))
+            recordDelivery(try await delivery.deliver(env, to: Pairing.target(desktop: d)), to: d.id)
             container.markFeaturesAnnounced(desktopID: d.id)
             return true
         } catch {
@@ -599,5 +652,15 @@ final class AppModel {
         var results: [String: Bool] = [:]
         for d in desktops where d.isConfirmed { results[d.id] = await sendUpdate(to: d) }
         return results
+    }
+}
+
+extension NetworkKind {
+    init(_ path: NWPath) {
+        guard path.status == .satisfied else { self = .offline; return }
+        if path.usesInterfaceType(.wifi) { self = .wifi }
+        else if path.usesInterfaceType(.cellular) { self = .cellular }
+        else if path.usesInterfaceType(.wiredEthernet) { self = .wired }
+        else { self = .other }
     }
 }

@@ -35,6 +35,7 @@ struct DesktopsView: View {
                         }
                         Text(d.fingerprint).font(.caption.monospaced()).foregroundStyle(.secondary)
                         Text(d.endpoints.joined(separator: "\n")).font(.caption2).foregroundStyle(.secondary)
+                        if d.isConfirmed { DesktopStatusSummary(connection: model.connection?.desktops[d.id]) }
                     }
                     }
                     .swipeActions {
@@ -49,6 +50,11 @@ struct DesktopsView: View {
                 }
             }
             .navigationTitle("Desktops")
+            .connectionIndicator()
+            .refreshable {
+                model.refresh()
+                await model.refreshConnection()
+            }
             .navigationDestination(for: String.self) { id in DesktopDetailView(desktopID: id) }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {

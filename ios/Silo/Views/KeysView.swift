@@ -49,6 +49,11 @@ struct KeysView: View {
                 }
             }
             .navigationTitle("Keys")
+            .connectionIndicator()
+            .refreshable {
+                model.refresh()
+                await model.refreshConnection()
+            }
             .navigationDestination(for: String.self) { id in KeyDetailView(keyID: id) }
             .toolbar {
                 Menu {

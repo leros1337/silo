@@ -4,6 +4,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         @Bindable var model = model
@@ -35,6 +36,15 @@ struct RootView: View {
             Button("OK", role: .cancel) { model.notice = nil }
         } message: {
             Text(model.notice ?? "")
+        }
+        // Connection checks run only while Silo is in the foreground: on
+        // activation and every 30 s (the task ends when the app leaves).
+        .task(id: phase) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                await model.refreshConnection()
+                try? await Task.sleep(for: .seconds(30))
+            }
         }
         .sheet(item: $model.presentedRequest) { ApprovalSheet(request: $0) }
         .sheet(item: $model.pairingInvite) { PairConfirmView(invite: $0) }

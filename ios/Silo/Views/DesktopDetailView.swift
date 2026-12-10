@@ -32,6 +32,16 @@ struct DesktopDetailView: View {
                 if !d.isConfirmed { Text("Waiting for confirmation on the computer.").font(.footnote).foregroundStyle(.orange) }
                 LabeledContent("ID") { Text(d.id).font(.caption.monospaced()).textSelection(.enabled) }
             }
+            if d.isConfirmed {
+                Section {
+                    DesktopStatusLines(connection: model.connection?.desktops[d.id], activity: model.activity[d.id])
+                        .font(.callout)
+                } header: {
+                    Text("Status")
+                } footer: {
+                    Text("Direct means this iPhone reached the desktop without the relay: through the Tailscale app, or a router on this network that routes Tailscale addresses.")
+                }
+            }
             Section("Tailscale endpoints") {
                 ForEach(d.endpoints, id: \.self) { Text($0).font(.caption.monospaced()) }
                 if d.endpoints.isEmpty { Text("None").foregroundStyle(.secondary) }
@@ -72,7 +82,10 @@ struct DesktopDetailView: View {
             }
         }
         .navigationTitle(d.name)
-        .refreshable { await model.refreshRelayInfo(for: d) }
+        .refreshable {
+            await model.refreshRelayInfo(for: d)
+            await model.refreshConnection()
+        }
         .task(id: d.relay) { if info == nil { await model.refreshRelayInfo(for: d) } }
         .confirmationDialog("Unpair \(d.name)?", isPresented: $confirmUnpair, titleVisibility: .visible) {
             Button("Unpair", role: .destructive) { model.unpair(d); dismiss() }
