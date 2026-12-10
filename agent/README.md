@@ -240,7 +240,8 @@ Host *
 - Windows writes the pipe as `//./pipe/silo-ssh-agent` (no backslash
   escaping). Git for Windows ships its own ssh, which ignores that config and
   cannot use named pipes: set `core.sshCommand` to
-  `C:/Windows/System32/OpenSSH/ssh.exe`.
+  `C:/Windows/System32/OpenSSH/ssh.exe`. Actions (`action add`) pick that
+  ssh themselves when it is installed, whatever comes first on PATH.
 - **Commit signing** (`git commit -S`, `ssh-keygen -Y sign`) does not read
   ssh config; it still needs `SSH_AUTH_SOCK` (see `silo-agent keys`).
 

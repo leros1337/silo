@@ -138,11 +138,10 @@ type actionRig struct {
 
 func newActionRig(t *testing.T) *actionRig {
 	t.Helper()
-	sshBin, err := exec.LookPath("ssh")
+	sshBin, err := actions.FindSSH() // the client `action add` records
 	if err != nil {
 		t.Skip("ssh not on PATH")
 	}
-	sshBin, _ = filepath.Abs(sshBin)
 	e := start(t, 20*time.Second, directPush, "")
 	e.phone.Features = []string{msg.FeatureAction}
 	e.pair()
@@ -264,7 +263,7 @@ func TestActionRefusesAnotherHostKey(t *testing.T) {
 // A login through the agent's normal socket never carries an action.
 func TestNormalSocketNeverCarriesAnAction(t *testing.T) {
 	r := newActionRig(t)
-	sshBin, _ := exec.LookPath("ssh")
+	sshBin, _ := actions.FindSSH()
 	host, port, _ := net.SplitHostPort(r.srv.addr)
 	// Forward slashes: Win32-OpenSSH reads `\\` in an option value as an escape.
 	cmd := exec.Command(sshBin, "-F", "none", "-n", "-p", port, "-o", "StrictHostKeyChecking=no",
