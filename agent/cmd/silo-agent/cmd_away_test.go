@@ -94,7 +94,11 @@ func TestSSHConfigWhenAway(t *testing.T) {
 	}
 	b, _ := os.ReadFile(file)
 	blk, ok, _ := sshconfig.Find(b)
-	if !ok || !strings.HasSuffix(blk.Exec, " --home "+shQuote(home)+" away") || blk.Hosts[0] != "github.com" {
+	want, err := awayCommand(agentGOOS(), "/opt/homebrew/opt/silo-agent/bin/silo-agent", home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || blk.Exec != want || !strings.Contains(blk.Exec, " --home ") || blk.Hosts[0] != "github.com" {
 		t.Fatalf("block %+v in\n%s", blk, b)
 	}
 	if !strings.HasSuffix(string(b), user) {
