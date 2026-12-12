@@ -3,6 +3,7 @@ package sshconfig
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -211,5 +212,90 @@ func TestInstallFileKeepsModeBackupAndSymlink(t *testing.T) {
 	}
 	if removed, err := UninstallFile(filepath.Join(dir, "missing")); err != nil || removed {
 		t.Fatalf("missing file: %v %v", removed, err)
+	}
+}
+
+func TestWhenAwayBlock(t *testing.T) {
+	user := "Host *\n    IdentityAgent \"~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock\"\n"
+	awayCmd := "/opt/homebrew/bin/silo-agent away"
+	for _, tc := range []struct {
+		hosts []string
+		head  string
+	}{
+		{[]string{"*"}, `Match exec "/opt/homebrew/bin/silo-agent away"`},
+		{[]string{"github.com", "*.corp"}, `Match host github.com,*.corp exec "/opt/homebrew/bin/silo-agent away"`},
+	} {
+		b := Block{Hosts: tc.hosts, Agent: `"` + sock + `"`, Exec: awayCmd}
+		out, _ := Apply([]byte(user), b)
+		want := StartMarker + "\n" + tc.head + "\n    IdentityAgent \"" + sock + "\"\nHost *\n" + EndMarker + "\n" + user
+		if string(out) != want {
+			t.Fatalf("got\n%s\nwant\n%s", out, want)
+		}
+		got, ok, err := Find(out)
+		if err != nil || !ok || got.Exec != awayCmd || strings.Join(got.Hosts, " ") != strings.Join(tc.hosts, " ") || got.Agent != b.Agent {
+			t.Fatalf("Find = %+v %v %v", got, ok, err)
+		}
+		// Applying it again changes nothing; a plain block replaces it.
+		if _, changed := Apply(out, b); changed {
+			t.Fatal("re-apply changed the file")
+		}
+		plain, _ := Apply(out, Block{Hosts: tc.hosts, Agent: b.Agent})
+		if strings.Contains(string(plain), "Match") {
+			t.Fatalf("plain block kept Match:\n%s", plain)
+		}
+	}
+}
+
+func TestExecValueRoundTrip(t *testing.T) {
+	for _, cmd := range []string{
+		"/usr/local/bin/silo-agent away",
+		`'/Users/me/my apps/silo-agent' --home '/tmp/100%' away`,
+		`"C:/Users/Jo Doe/AppData/Local/silo/silo-agent.exe" away`,
+		`C:\Users\me\silo-agent.exe away`,
+	} {
+		v := ExecValue(cmd)
+		if !strings.HasPrefix(v, `"`) || !strings.HasSuffix(v, `"`) || strings.Count(v[1:len(v)-1], `"`) != strings.Count(v, `\"`) {
+			t.Fatalf("unescaped quote in %s", v)
+		}
+		if strings.Contains(cmd, "%") && !strings.Contains(v, "%%") {
+			t.Fatalf("%% not doubled: %s", v)
+		}
+		b := Block{Hosts: []string{"*"}, Agent: `"/a.sock"`, Exec: cmd}
+		out, _ := Apply(nil, b)
+		got, _, _ := Find(out)
+		if got.Exec != cmd {
+			t.Fatalf("round trip: %q -> %s -> %q", cmd, v, got.Exec)
+		}
+	}
+}
+
+// ssh itself must read the block the way render meant it: the exec command
+// decides, and the user's agent applies otherwise.
+func TestWhenAwayBlockWithOpenSSH(t *testing.T) {
+	sshBin, err := exec.LookPath("ssh")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs OpenSSH ssh on a unix host")
+	}
+	dir := t.TempDir()
+	mine := filepath.Join(dir, "mine.sock")
+	user := "Host *\n    IdentityAgent " + filepath.Join(dir, "other.sock") + "\n"
+	for _, tc := range []struct{ cmd, want string }{{"true", mine}, {"false", filepath.Join(dir, "other.sock")}} {
+		out, _ := Apply([]byte(user), Block{Hosts: []string{"github.com"}, Agent: AgentValue(runtime.GOOS, mine), Exec: tc.cmd})
+		file := filepath.Join(dir, "config")
+		if err := os.WriteFile(file, out, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res, err := exec.Command(sshBin, "-F", file, "-G", "github.com").Output()
+		if err != nil {
+			t.Fatalf("ssh -G: %v", err)
+		}
+		if !strings.Contains(string(res), "identityagent "+tc.want+"\n") {
+			t.Fatalf("exec %s: want identityagent %s in\n%s", tc.cmd, tc.want, res)
+		}
+		// Other hosts keep the user's agent either way.
+		res, _ = exec.Command(sshBin, "-F", file, "-G", "example.org").Output()
+		if !strings.Contains(string(res), "identityagent "+filepath.Join(dir, "other.sock")+"\n") {
+			t.Fatalf("other host:\n%s", res)
+		}
 	}
 }

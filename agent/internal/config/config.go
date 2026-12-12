@@ -123,6 +123,27 @@ type Config struct {
 	// Notifications turns desktop notifications for sign requests on or off
 	// (absent = on). Use NotificationsOn.
 	Notifications *bool `json:"notifications,omitempty"`
+	// AwayIdle is how long without keyboard or mouse input counts as away
+	// (`silo-agent away`, commit signing). Default 60s; use AwayThreshold.
+	AwayIdle Duration `json:"away_idle,omitempty"`
+	// SignKey picks the phone key for commit signatures made while away: a
+	// key name or SHA256 fingerprint. Default: the best key the agent offers.
+	SignKey string `json:"sign_key,omitempty"`
+	// SignFallback is the ssh-keygen-compatible signer used when not away,
+	// e.g. 1Password's op-ssh-sign. Default: op-ssh-sign when 1Password is
+	// installed, else ssh-keygen (which signs with SSH_AUTH_SOCK's agent).
+	SignFallback string `json:"sign_fallback,omitempty"`
+}
+
+// DefaultAwayIdle is the AwayIdle default.
+const DefaultAwayIdle = 60 * time.Second
+
+// AwayThreshold is AwayIdle or its default.
+func (c Config) AwayThreshold() time.Duration {
+	if c.AwayIdle <= 0 {
+		return DefaultAwayIdle
+	}
+	return c.AwayIdle.D()
 }
 
 // NotificationsOn reports whether desktop notifications are on (the default).

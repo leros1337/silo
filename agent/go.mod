@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/coder/websocket v1.8.15
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/leros1337/silo/proto/go v0.0.0
 	github.com/mdp/qrterminal/v3 v3.2.1
 	golang.org/x/crypto v0.60.0
