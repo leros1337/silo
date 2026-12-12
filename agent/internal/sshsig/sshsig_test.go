@@ -2,6 +2,7 @@ package sshsig
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -88,17 +90,34 @@ func TestVerifiesWithSSHKeygen(t *testing.T) {
 			if err := os.WriteFile(signers, []byte(line), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command(keygen, "-Y", "verify", "-f", signers, "-I", "me@example.com", "-n", "git", "-s", sigPath)
-			cmd.Stdin = bytes.NewReader(msg)
-			if out, err := cmd.CombinedOutput(); err != nil {
+			msgPath := filepath.Join(dir, "msg")
+			if err := os.WriteFile(msgPath, msg, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := keygenVerify(t, keygen, msgPath, signers, sigPath, "git"); err != nil {
 				t.Fatalf("ssh-keygen -Y verify: %v\n%s", err, out)
 			}
 			// A different namespace must not verify.
-			cmd = exec.Command(keygen, "-Y", "verify", "-f", signers, "-I", "me@example.com", "-n", "file", "-s", sigPath)
-			cmd.Stdin = bytes.NewReader(msg)
-			if err := cmd.Run(); err == nil {
+			if _, err := keygenVerify(t, keygen, msgPath, signers, sigPath, "file"); err == nil {
 				t.Fatal("verified under another namespace")
 			}
 		})
 	}
+}
+
+// keygenVerify runs ssh-keygen -Y verify with the message file as stdin:
+// Windows' ssh-keygen never sees EOF on a Go pipe and hangs, so no
+// bytes.Reader here, and a timeout in case it hangs anyway.
+func keygenVerify(t *testing.T, keygen, msgPath, signers, sigPath, namespace string) ([]byte, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	in, err := os.Open(msgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	cmd := exec.CommandContext(ctx, keygen, "-Y", "verify", "-f", signers, "-I", "me@example.com", "-n", namespace, "-s", sigPath)
+	cmd.Stdin = in
+	return cmd.CombinedOutput()
 }

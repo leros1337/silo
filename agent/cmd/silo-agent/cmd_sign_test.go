@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -96,9 +97,16 @@ func verifyWithKeygen(t *testing.T, pub ssh.PublicKey, file string) {
 	}
 	allowed := filepath.Join(t.TempDir(), "allowed")
 	_ = os.WriteFile(allowed, []byte("me@x "+string(ssh.MarshalAuthorizedKey(pub))), 0o600)
-	msg, _ := os.ReadFile(file)
-	cmd := exec.Command(keygen, "-Y", "verify", "-f", allowed, "-I", "me@x", "-n", "git", "-s", file+".sig")
-	cmd.Stdin = bytes.NewReader(msg)
+	// stdin must be a file: Windows' ssh-keygen never sees EOF on a Go pipe.
+	in, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, keygen, "-Y", "verify", "-f", allowed, "-I", "me@x", "-n", "git", "-s", file+".sig")
+	cmd.Stdin = in
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("signature does not verify: %v\n%s", err, out)
 	}
