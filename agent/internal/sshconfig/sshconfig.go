@@ -29,6 +29,10 @@ const (
 type Block struct {
 	Hosts []string // Host patterns; ["*"] for every host
 	Agent string   // IdentityAgent value, already quoted (see AgentValue)
+	// Exec, when set, makes the block conditional: it becomes
+	// `Match [host …] exec "<Exec>"`, so ssh uses the agent only while that
+	// command exits 0 (`silo-agent away`). Unquoted; see ExecValue.
+	Exec string
 }
 
 // AgentValue renders the agent address as an IdentityAgent argument: quoted,
@@ -64,10 +68,42 @@ func newline(content []byte) string {
 	return "\n"
 }
 
+// ExecValue renders a command as a quoted ssh_config argument: % doubled
+// (ssh_config tokens), backslashes and double quotes escaped (ssh splits the
+// argument like a shell word).
+func ExecValue(cmd string) string {
+	r := strings.NewReplacer("%", "%%", `\`, `\\`, `"`, `\"`)
+	return `"` + r.Replace(cmd) + `"`
+}
+
+// unExecValue reverses ExecValue.
+func unExecValue(v string) string {
+	v = strings.TrimSuffix(strings.TrimPrefix(v, `"`), `"`)
+	var b strings.Builder
+	for i := 0; i < len(v); i++ {
+		switch {
+		case v[i] == '\\' && i+1 < len(v) && (v[i+1] == '\\' || v[i+1] == '"'):
+			i++
+		case v[i] == '%' && i+1 < len(v) && v[i+1] == '%':
+			i++
+		}
+		b.WriteByte(v[i])
+	}
+	return b.String()
+}
+
 // render returns the block's lines.
 func render(b Block) []string {
-	lines := []string{StartMarker, "Host " + strings.Join(b.Hosts, " "), "    IdentityAgent " + b.Agent}
-	if len(b.Hosts) != 1 || b.Hosts[0] != "*" {
+	all := len(b.Hosts) == 1 && b.Hosts[0] == "*"
+	head := "Host " + strings.Join(b.Hosts, " ")
+	if b.Exec != "" {
+		head = "Match exec " + ExecValue(b.Exec)
+		if !all {
+			head = "Match host " + strings.Join(b.Hosts, ",") + " exec " + ExecValue(b.Exec)
+		}
+	}
+	lines := []string{StartMarker, head, "    IdentityAgent " + b.Agent}
+	if !all || b.Exec != "" {
 		lines = append(lines, "Host *") // back to all hosts for the user's lines below
 	}
 	return append(lines, EndMarker)
@@ -173,11 +209,49 @@ func Find(content []byte) (Block, bool, error) {
 		switch {
 		case key == "host" && b.Hosts == nil:
 			b.Hosts = strings.Fields(val)
+		case key == "match" && b.Hosts == nil:
+			b.Hosts, b.Exec = parseMatch(val)
 		case key == "identityagent":
 			b.Agent = val
 		}
 	}
 	return b, true, nil
+}
+
+// parseMatch reads the `host a,b exec "cmd"` criteria render writes.
+func parseMatch(val string) (hosts []string, exec string) {
+	hosts = []string{"*"}
+	rest := strings.TrimSpace(val)
+	for rest != "" {
+		var word string
+		word, rest, _ = strings.Cut(rest, " ")
+		rest = strings.TrimSpace(rest)
+		arg := rest
+		if strings.HasPrefix(rest, `"`) {
+			// quoted: up to the next unescaped quote
+			i := 1
+			for ; i < len(rest); i++ {
+				if rest[i] == '\\' {
+					i++
+					continue
+				}
+				if rest[i] == '"' {
+					break
+				}
+			}
+			arg, rest = rest[:min(i+1, len(rest))], strings.TrimSpace(rest[min(i+1, len(rest)):])
+		} else {
+			arg, rest, _ = strings.Cut(rest, " ")
+			rest = strings.TrimSpace(rest)
+		}
+		switch strings.ToLower(word) {
+		case "host":
+			hosts = strings.Split(arg, ",")
+		case "exec":
+			exec = unExecValue(arg)
+		}
+	}
+	return hosts, exec
 }
 
 // directive splits "Keyword value" / "Keyword=value" into the lower-case

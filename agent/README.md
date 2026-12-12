@@ -94,6 +94,9 @@ silo-agent init                    # relay defaults to https://silo-relay.neecha
 silo-agent service install [--set-env]                           # start at login (or keep `silo-agent start` running)
 silo-agent pair                                                  # scan the QR, then confirm the code on both screens
 silo-agent ssh-config install [--host github.com]                # optional: IdentityAgent in ~/.ssh/config
+silo-agent ssh-config install --host github.com --when-away      # or: the phone only while you are away (1Password etc. otherwise)
+silo-agent away -v                                               # are you away? (exit 0 = yes)
+silo-agent sign                                                  # commit signing on the phone while you are away: git setup
 silo-agent keys --email you@example.com                          # public keys + git / SSH_AUTH_SOCK setup
 silo-agent status
 silo-agent restart                                               # restart the login service (after an update or a config change)
@@ -245,7 +248,77 @@ Host *
   `C:/Windows/System32/OpenSSH/ssh.exe`. Actions (`action add`) pick that
   ssh themselves when it is installed, whatever comes first on PATH.
 - **Commit signing** (`git commit -S`, `ssh-keygen -Y sign`) does not read
-  ssh config; it still needs `SSH_AUTH_SOCK` (see `silo-agent keys`).
+  ssh config; it still needs `SSH_AUTH_SOCK` (see `silo-agent keys`), or
+  silo-agent as git's signer (see "Commit signing while away" below).
+
+### Only while you are away
+
+With another agent for everyday use (1Password, Secretive, the system
+agent), the phone can take over only when nobody is at the keyboard: an
+approval dialog on the desktop then just times out (1Password gives up after
+about a minute), and anything run by a script, cron job or coding agent fails.
+
+```sh
+silo-agent ssh-config install --host github.com --when-away [--idle 60s]
+```
+
+writes a conditional block instead of the plain one:
+
+```
+# >>> silo-agent >>> (managed by `silo-agent ssh-config`; edits inside are replaced)
+Match host github.com exec "/opt/homebrew/opt/silo-agent/bin/silo-agent away"
+    IdentityAgent "/Users/you/.silo/agent.sock"
+Host *
+# <<< silo-agent <<<
+```
+
+For each connection to those hosts ssh runs `silo-agent away` (a few
+milliseconds), which exits 0 only when silo-agent is running **and** there
+has been no keyboard or mouse input for `away_idle` (config.json, default
+`60s`; `--idle` sets it). Otherwise the block does not match and your own
+`IdentityAgent` / `SSH_AUTH_SOCK` answers as before. `silo-agent away -v`
+says what it decided and why; `ssh-config status` shows the current answer.
+
+How the idle time is read:
+
+| OS | Source |
+|---|---|
+| macOS | IOKit `HIDIdleTime` (keyboard, mouse, trackpad) |
+| Windows | `GetLastInputInfo` for the signed-in session |
+| Linux | GNOME's Mutter IdleMonitor; else a running screen saver or lock (`org.freedesktop.ScreenSaver`); else systemd-logind's `LockedHint` / `IdleHint`. Without any of them `away` never says yes. |
+
+- The decision is made when a connection starts; a push that already asked
+  1Password keeps waiting for it.
+- Only hosts that know the phone key should be listed: elsewhere the phone's
+  key is just refused.
+- On Windows the block works with Windows' own OpenSSH
+  (`C:/Windows/System32/OpenSSH/ssh.exe`, see above for Git for Windows).
+
+#### Commit signing while away
+
+Commit signing does not read ssh config, so git gets silo-agent as its
+signer instead. `silo-agent sign` prints the setup:
+
+```sh
+git config --global gpg.format ssh
+git config --global gpg.ssh.program /opt/homebrew/opt/silo-agent/bin/silo-agent
+```
+
+git then runs silo-agent the way it runs `ssh-keygen -Y sign`:
+
+- **`user.signingkey` is a phone key:** always signed on the phone.
+- **Another key, and you are away:** signed on the phone with `sign_key`
+  (config.json: a key name or `SHA256:` fingerprint; default the best phone
+  key). Add that key to GitHub / GitLab as a *signing* key too, or those
+  commits show as unverified.
+- **Otherwise, or silo-agent is not running:** the same arguments go to
+  `sign_fallback` (config.json; default 1Password's `op-ssh-sign` when it is
+  installed, else `ssh-keygen`).
+- Checking signatures (`git log --show-signature`, `-Y verify`) goes to
+  `ssh-keygen` unchanged.
+
+git runs the signer without `--home`; with a non-default config directory set
+`SILO_HOME` for git too.
 
 ### Pairing
 

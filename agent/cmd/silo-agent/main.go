@@ -43,7 +43,11 @@ commands:
   notify    desktop notifications for sign requests: notify [status | on | off | test]
   service   start at login: service install [--set-env] | uninstall | status | restart
   update    install the latest signed release, or run brew / winget for their installs (--check only reports)
-  ssh-config  point ~/.ssh/config at the agent: ssh-config install [--host P]... | uninstall | status
+  ssh-config  point ~/.ssh/config at the agent: ssh-config install [--host P]... [--when-away [--idle 60s]]
+            | uninstall | status  (--when-away: only while you are away; your other agent otherwise)
+  away      exit 0 when you are away (no keyboard / mouse input) and the agent runs: away [--idle 60s] [-v]
+  sign      commit signing on the phone when you are away: prints the git setup
+            (git runs silo-agent as gpg.ssh.program, like ssh-keygen -Y sign)
   path      put silo-agent on PATH: path install | uninstall | status [--dir DIR]
             (Windows: user PATH; elsewhere: a link in ~/.local/bin)
   version   print the version (also --version or -v)
@@ -55,6 +59,15 @@ func main() {
 	// Hidden: git's ssh for actions on Windows (see actions.SSHPipe).
 	if len(os.Args) > 1 && os.Args[1] == actions.SSHPipeCommand {
 		os.Exit(actions.SSHPipe(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	// git's gpg.ssh.program: called like ssh-keygen (see cmd_sign.go).
+	if len(os.Args) > 1 && os.Args[1] == "-Y" {
+		dir, err := config.Dir()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "silo-agent:", err)
+			os.Exit(255)
+		}
+		os.Exit(runKeygen(dir, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(runMain(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -116,6 +129,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 		"keys": cmdKeys, "unpair": cmdUnpair, "version": cmdVersion, "service": cmdService,
 		"update": cmdUpdate, "ssh-config": cmdSSHConfig, "path": cmdPath,
 		"relay": cmdRelay, "action": cmdAction, "notify": cmdNotify,
+		"away": cmdAway, "sign": cmdSign,
 	}
 	cmd, ok := cmds[rest[0]]
 	if !ok {
