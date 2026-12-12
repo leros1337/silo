@@ -127,11 +127,11 @@ app; older versions show a plain login. Details:
 | Dir | What | Stack |
 |---|---|---|
 | `proto/` | Wire protocol spec ([`PROTOCOL.md`](proto/PROTOCOL.md)) and cross-language test vectors | — |
-| `proto/go/` | Shared Go module: envelopes, SSH encodings, relay API, conformance suite (`relaytest`) | Go 1.27.4 |
-| `agent/` | Desktop agent + CLI (`silo-agent`) for macOS, Windows and Linux; fake phone and fake relay for development | Go 1.27.4 |
+| `proto/go/` | Shared Go module: envelopes, SSH encodings, relay API, conformance suite (`relaytest`) | Go 1.27.5 |
+| `agent/` | Desktop agent + CLI (`silo-agent`) for macOS, Windows and Linux; fake phone and fake relay for development | Go 1.27.5 |
 | `ios/` | iPhone app, Notification Service Extension, `SiloKit` package, Icon Composer app icon | Swift 6, iOS 18+ |
 | `relay/` | Public relay at `https://silo-relay.neechan.pro` | Cloudflare Workers + Durable Objects, TypeScript |
-| `relayd/` | Self-hostable relay (single static binary, Docker, systemd) | Go 1.27.4 |
+| `relayd/` | Self-hostable relay (single static binary, Docker, systemd) | Go 1.27.5 |
 
 Both relays pass the same black-box conformance suite (`proto/go/relaytest`).
 
