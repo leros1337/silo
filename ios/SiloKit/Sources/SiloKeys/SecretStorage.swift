@@ -51,6 +51,10 @@ public struct KeychainError: Error, Equatable, Sendable {
 /// Keychain query patterns follow Secretive's SecureEnclaveStore (MIT, see
 /// THIRD_PARTY_NOTICES.md).
 public struct KeychainStorage: SecretStorage {
+    /// `timed` SSH keys, in the shared group. Its own service: a lookup without a
+    /// group, as for the app's private keys, searches every group.
+    public static let timedKeysService = "silo.ssh-keys.timed"
+
     public let service: String
     public let accessGroup: String?
 

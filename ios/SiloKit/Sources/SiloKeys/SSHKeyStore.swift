@@ -38,7 +38,8 @@ public struct SSHKey: Identifiable, Hashable, Sendable, Codable {
     public var fingerprint: String { sshPublicKey.fingerprint }
     /// Entry for `pair_confirm` / `phone_update`.
     public var record: KeyRecord {
-        KeyRecord(name: name, blob: B64(blob), policy: policy.rawValue, storage: storage == .software ? .software : nil)
+        KeyRecord(name: name, blob: B64(blob), policy: policy.wireValue, timed: policy == .timed ? true : nil,
+                  storage: storage == .software ? .software : nil)
     }
     /// `.pub` / authorized_keys line with a "name@silo" comment.
     public var authorizedKeysLine: String { sshPublicKey.authorizedKeysLine(comment: "\(name)@silo") }
@@ -120,17 +121,28 @@ public struct KeychainSSHKeyStore: SSHKeyStore {
     }
 
     let storage: any SecretStorage
+    /// Where `timed` keys go: a group the notification extension can read. The
+    /// extension's own store has only this one (as `storage`).
+    let timedStorage: (any SecretStorage)?
     let backend: any SigningKeyBackend
     let biometry: any BiometryStateProvider
 
-    public init(storage: any SecretStorage, backend: any SigningKeyBackend,
+    public init(storage: any SecretStorage, timedStorage: (any SecretStorage)? = nil, backend: any SigningKeyBackend,
                 biometryState: any BiometryStateProvider = SystemBiometryStateProvider()) {
         self.storage = storage
+        self.timedStorage = timedStorage
         self.backend = backend
         self.biometry = biometryState
     }
 
     public var isHardwareBacked: Bool { backend.isHardwareBacked }
+
+    private func item(_ id: String) throws -> StoredItem? {
+        if let i = try storage.get(account: id) { return i }
+        return try timedStorage?.get(account: id)
+    }
+
+    private func items() throws -> [StoredItem] { try storage.all() + (timedStorage?.all() ?? []) }
 
     private func metadata(_ item: StoredItem) -> Metadata? {
         guard let m = item.metadata, let meta = try? JSONDecoder().decode(Metadata.self, from: m),
@@ -149,12 +161,13 @@ public struct KeychainSSHKeyStore: SSHKeyStore {
     private func save(_ item: StoredItem, _ meta: Metadata) throws {
         var item = item
         item.metadata = try JSONEncoder().encode(meta)
-        try storage.put(item, accessibility: .whenUnlockedThisDeviceOnly)
+        let target = meta.policy == .timed ? timedStorage ?? storage : storage
+        try target.put(item, accessibility: .whenUnlockedThisDeviceOnly)
     }
 
     /// Recorded biometric state of a strict key (nil for other policies / older keys).
     public func biometryState(for keyID: String) throws -> Data? {
-        try storage.get(account: keyID).flatMap(metadata)?.biometryState
+        try item(keyID).flatMap(metadata)?.biometryState
     }
 
     private func markInvalidated(_ item: StoredItem, _ meta: Metadata) throws {
@@ -186,7 +199,7 @@ public struct KeychainSSHKeyStore: SSHKeyStore {
 
     public func checkInvalidation() throws -> [SSHKey] {
         var newly: [SSHKey] = []
-        for item in try storage.all() {
+        for item in try items() {
             guard let meta = metadata(item), meta.policy == .biometry, meta.invalidated != true else { continue }
             if try checkStrict(item, meta), var key = decode(item) {
                 key.invalidated = true
@@ -197,7 +210,7 @@ public struct KeychainSSHKeyStore: SSHKeyStore {
     }
 
     public func list() throws -> [SSHKey] {
-        try storage.all().compactMap(decode).sorted { ($0.created, $0.id) < ($1.created, $1.id) }
+        try items().compactMap(decode).sorted { ($0.created, $0.id) < ($1.created, $1.id) }
     }
 
     public func create(name: String, policy: KeyPolicy, algorithm: SSHKeyAlgorithm) throws -> SSHKey {
@@ -214,7 +227,10 @@ public struct KeychainSSHKeyStore: SSHKeyStore {
         return key
     }
 
-    public func delete(id: String) throws { try storage.delete(account: id) }
+    public func delete(id: String) throws {
+        try storage.delete(account: id)
+        try timedStorage?.delete(account: id)
+    }
 
     // MARK: software keys (§8.2)
 
@@ -261,7 +277,7 @@ public struct KeychainSSHKeyStore: SSHKeyStore {
     /// Decrypts a software key for one operation (the wrapping key's policy
     /// authenticates here) and zeroes the plaintext when `body` returns.
     public func withUnwrappedPrivateKey<T>(keyID: String, context: LAContext?, _ body: (SecretBox) throws -> T) throws -> T {
-        guard let item = try storage.get(account: keyID), let meta = metadata(item) else { throw KeyStoreError.notFound }
+        guard let item = try item(keyID), let meta = metadata(item) else { throw KeyStoreError.notFound }
         return try withUnwrapped(item, meta, context: context, body)
     }
 
@@ -289,7 +305,7 @@ public struct KeychainSSHKeyStore: SSHKeyStore {
     /// OpenSSH private key file (§8.2), optionally passphrase-encrypted
     /// (bcrypt + aes256-ctr). Secure Enclave keys throw `notExportable`.
     public func exportOpenSSH(keyID: String, passphrase: String?, context: LAContext?, rounds: Int = 16) throws -> String {
-        guard let item = try storage.get(account: keyID), let meta = metadata(item) else { throw KeyStoreError.notFound }
+        guard let item = try item(keyID), let meta = metadata(item) else { throw KeyStoreError.notFound }
         guard meta.storage == .software else { throw KeyStoreError.notExportable }
         return try withUnwrapped(item, meta, context: context) { box in
             try OpenSSHPrivateKey.write(algorithm: meta.resolvedAlgorithm, privateKey: box.bytes, comment: meta.name,
@@ -300,7 +316,7 @@ public struct KeychainSSHKeyStore: SSHKeyStore {
     /// Strict keys are checked against the current biometric state first, and an
     /// authentication-type refusal after a successful Face ID marks them invalidated.
     public func sign(_ data: Data, keyID: String, context: LAContext?) throws -> Data {
-        guard let item = try storage.get(account: keyID), let meta = metadata(item) else { throw KeyStoreError.notFound }
+        guard let item = try item(keyID), let meta = metadata(item) else { throw KeyStoreError.notFound }
         if meta.storage == .software {
             return try withUnwrapped(item, meta, context: context) { box in
                 try SoftwareKey.sign(meta.resolvedAlgorithm, privateKey: box.bytes, data: data)

@@ -141,6 +141,7 @@ extension AppGroupContainer {
         // and anything kept from an earlier attempt.
         removeTombstone(id: d.id)
         dropHeldRelayUpdate(desktopID: d.id)
+        revokeTimedGrants { $0.desktopID == d.id }
     }
 
     /// Replaces a stored desktop in place (e.g. after a `relay_update`, §4.6).
@@ -177,6 +178,7 @@ extension AppGroupContainer {
     /// Forgets a desktop and its stored requests (decline, timeout, `pair_revoke` from it).
     public func removeDesktop(id: String) {
         try? desktops.save(desktops.load().filter { $0.id != id })
+        revokeTimedGrants { $0.desktopID == id }
         pending.deleteAll(desktopID: id)
         forgetActivity(desktopID: id)
         dropHeldRelayUpdate(desktopID: id)

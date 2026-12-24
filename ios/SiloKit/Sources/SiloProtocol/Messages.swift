@@ -26,9 +26,13 @@ public struct SignRequest: Codable, Hashable, Sendable {
         /// An `action` was present but could not be read: the request is still
         /// shown (as a plain login, with a warning), never dropped.
         public var actionUnreadable: Bool = false
-        enum CodingKeys: String, CodingKey { case desktop, process, sessionBind = "session_bind", action }
-        public init(desktop: String? = nil, process: Process? = nil, sessionBind: SessionBind? = nil, action: Action? = nil) {
-            self.desktop = desktop; self.process = process; self.sessionBind = sessionBind; self.action = action
+        /// §4.1.2: the agent is sure this comes from a process on the desktop
+        /// itself, not through a forwarded agent. Absent (older agents) = unknown.
+        public var local: Bool?
+        enum CodingKeys: String, CodingKey { case desktop, process, sessionBind = "session_bind", action, local }
+        public init(desktop: String? = nil, process: Process? = nil, sessionBind: SessionBind? = nil, action: Action? = nil,
+                    local: Bool? = nil) {
+            self.desktop = desktop; self.process = process; self.sessionBind = sessionBind; self.action = action; self.local = local
         }
 
         public init(from decoder: any Decoder) throws {
@@ -36,6 +40,7 @@ public struct SignRequest: Codable, Hashable, Sendable {
             desktop = try c.decodeIfPresent(String.self, forKey: .desktop)
             process = try c.decodeIfPresent(Process.self, forKey: .process)
             sessionBind = try c.decodeIfPresent(SessionBind.self, forKey: .sessionBind)
+            local = try? c.decodeIfPresent(Bool.self, forKey: .local)
             if c.contains(.action) {
                 action = try? c.decodeIfPresent(Action.self, forKey: .action)
                 actionUnreadable = action == nil && (try? c.decodeNil(forKey: .action)) != true
@@ -48,6 +53,7 @@ public struct SignRequest: Codable, Hashable, Sendable {
             try c.encodeIfPresent(process, forKey: .process)
             try c.encodeIfPresent(sessionBind, forKey: .sessionBind)
             try c.encodeIfPresent(action, forKey: .action)
+            try c.encodeIfPresent(local, forKey: .local)
         }
     }
 
@@ -85,8 +91,12 @@ public struct SignRequest: Codable, Hashable, Sendable {
     public struct SessionBind: Codable, Hashable, Sendable {
         public var hostKey: B64?
         public var forwarded: Bool?
-        enum CodingKeys: String, CodingKey { case hostKey = "host_key", forwarded }
-        public init(hostKey: Data?, forwarded: Bool?) { self.hostKey = hostKey.map(B64.init); self.forwarded = forwarded }
+        /// §4.1.2: the server's signature blob over the session id in `data`.
+        public var signature: B64?
+        enum CodingKeys: String, CodingKey { case hostKey = "host_key", forwarded, signature }
+        public init(hostKey: Data?, forwarded: Bool?, signature: Data? = nil) {
+            self.hostKey = hostKey.map(B64.init); self.forwarded = forwarded; self.signature = signature.map(B64.init)
+        }
     }
 
     public struct Reply: Codable, Hashable, Sendable {
@@ -118,6 +128,13 @@ public enum KeyPolicy: String, Codable, Sendable, CaseIterable, Identifiable {
     case biometry
     /// "Tap to approve": device unlocked + tap "Approve"; no app launch needed.
     case presence
+    /// "Face ID, then timed": Face ID or passcode in the app, which may also start
+    /// a timed approval (§4.4.1). Only the app enforces Face ID: to the Secure
+    /// Enclave (and on the wire, see `KeyRecord.timed`) it is a `presence` key.
+    case timed
+
+    /// The §4.4 `policy` value sent to desktops.
+    public var wireValue: String { self == .timed ? Self.presence.rawValue : rawValue }
 
     public static let `default`: KeyPolicy = .userPresence
     public var id: String { rawValue }
@@ -148,10 +165,13 @@ public struct KeyRecord: Codable, Hashable, Sendable {
     public var name: String
     public var blob: B64
     public var policy: String
+    /// `true` for `KeyPolicy.timed` keys, omitted otherwise. Not a `policy` value:
+    /// desktops that predate it answer an unknown policy with `400`.
+    public var timed: Bool?
     /// `software` for software keys; omitted (= `secure_enclave`) otherwise.
     public var storage: KeyStorageKind?
-    public init(name: String, blob: B64, policy: String, storage: KeyStorageKind? = nil) {
-        self.name = name; self.blob = blob; self.policy = policy; self.storage = storage
+    public init(name: String, blob: B64, policy: String, timed: Bool? = nil, storage: KeyStorageKind? = nil) {
+        self.name = name; self.blob = blob; self.policy = policy; self.timed = timed; self.storage = storage
     }
 }
 

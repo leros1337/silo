@@ -21,6 +21,8 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     private let lock = NSLock()
     private var contentHandler: ((UNNotificationContent) -> Void)?
     private var content: UNMutableNotificationContent?
+    /// Shown if time runs out while a timed approval is being used.
+    private var described: Described?
 
     override func didReceive(_ request: UNNotificationRequest,
                              withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
@@ -36,15 +38,16 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
 
         let group = Bundle.main.object(forInfoDictionaryKey: "SiloAppGroup") as? String
         let container = AppGroupContainer.shared(groupID: group)
-        let processor: IncomingRequestProcessor
+        let identity: any TransportIdentity
         do {
-            processor = try Self.processor(container: container)
+            identity = try Self.identity()
         } catch {
             log.notice("request not shown: identity unavailable")
             finish(nil)
             return
         }
 
+        let processor = IncomingRequestProcessor(identity: identity, container: container)
         let userInfo = request.content.userInfo
         if let notice = IncomingRequestProcessor.fetchNotice(from: userInfo) {
             let now = Int64(Date().timeIntervalSince1970)
@@ -58,7 +61,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
                         try await client.fetch(n, from: t)
                     }
                     container.removePendingNotice(id: notice.id)
-                    self.finish(Self.describe(pending, container: container))
+                    await self.signOrAsk(pending, identity: identity, container: container)
                 } catch {
                     if case IncomingError.fetchFailed = error {} else { container.removePendingNotice(id: notice.id) }
                     log.notice("fetched request not shown: \(String(describing: error), privacy: .public)")
@@ -71,7 +74,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         do {
             switch try processor.handle(userInfo: userInfo) {
             case let .request(pending):
-                finish(Self.describe(pending, container: container))
+                Task { await self.signOrAsk(pending, identity: identity, container: container) }
             case let .pairing(d, status):
                 // §5 step 6: the computer's decision (already applied to the stored desktop).
                 finishPairing(name: d.name, paired: status == .paired)
@@ -92,7 +95,32 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     }
 
     override func serviceExtensionTimeWillExpire() {
-        finish(nil)
+        finish(lock.withLock { described })
+    }
+
+    /// §4.4.1: signs right here while a timed approval covers the request (and the
+    /// phone is unlocked); otherwise shows the usual notification.
+    private func signOrAsk(_ p: PendingRequest, identity: any TransportIdentity, container: AppGroupContainer) async {
+        let ask = Self.describe(p, container: container)
+        lock.withLock { described = ask }
+        let signer = TimedSigner(identity: identity, keyStore: Self.timedKeyStore, container: container)
+        let client = DeliveryClient()
+        guard let grant = await signer.sign(p, deliver: { try await client.deliver($0, to: $1) }) else {
+            finish(ask)
+            return
+        }
+        finishAutoSigned(grant)
+    }
+
+    /// Only `timed` keys: the others aren't in a group this extension can read.
+    private static var timedKeyStore: KeychainSSHKeyStore {
+        let group = Bundle.main.object(forInfoDictionaryKey: "SiloKeychainGroup") as? String
+        #if targetEnvironment(simulator)
+        let backend = SoftwareSigningBackend()
+        #else
+        let backend = SecureEnclaveSigningBackend()
+        #endif
+        return KeychainSSHKeyStore(storage: KeychainStorage(service: KeychainStorage.timedKeysService, accessGroup: group), backend: backend)
     }
 
     private struct Described: Sendable {
@@ -107,6 +135,22 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
 
     private func finishPairing(name: String, paired: Bool) {
         finishText(paired ? String(localized: "Paired with \(name).") : (PairingOutcome.declined.message ?? ""))
+    }
+
+    /// A quiet record of the signature, with "Revoke".
+    private func finishAutoSigned(_ g: TimedGrant) {
+        let (handler, content): (((UNNotificationContent) -> Void)?, UNMutableNotificationContent?) = lock.withLock {
+            defer { contentHandler = nil; self.content = nil }
+            return (contentHandler, self.content)
+        }
+        guard let handler, let content else { return }
+        content.title = NotificationText.autoTitle(g)
+        content.body = NotificationText.autoBody(g)
+        content.sound = nil
+        content.interruptionLevel = .passive
+        content.categoryIdentifier = SiloNotification.categoryAutoSigned
+        content.userInfo[SiloNotification.timedGrantKey] = g.id
+        handler(content)
     }
 
     private func finishText(_ body: String, title: String = NotificationText.genericTitle) {
@@ -138,12 +182,11 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         handler(content)
     }
 
-    private static func processor(container: AppGroupContainer) throws -> IncomingRequestProcessor {
+    private static func identity() throws -> any TransportIdentity {
         let keychainGroup = Bundle.main.object(forInfoDictionaryKey: "SiloKeychainGroup") as? String
         let storage = KeychainStorage(service: "silo.transport", accessGroup: keychainGroup)
         // Load only: the app creates the identity; the NSE must never mint a new one.
         guard let identity = try TransportIdentityStore(storage: storage).load() else { throw IncomingError.unknownDesktop }
-        return IncomingRequestProcessor(identity: identity, container: container)
+        return identity
     }
-
 }

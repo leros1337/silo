@@ -11,7 +11,7 @@ extension KeyPolicy {
     /// The LocalAuthentication policy evaluated before signing (nil = no prompt).
     public var laPolicy: LAPolicy? {
         switch self {
-        case .userPresence: .deviceOwnerAuthentication
+        case .userPresence, .timed: .deviceOwnerAuthentication
         case .biometry: .deviceOwnerAuthenticationWithBiometrics
         case .presence: nil
         }

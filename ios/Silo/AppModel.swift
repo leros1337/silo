@@ -38,11 +38,16 @@ final class AppModel {
     private(set) var connection: ConnectionSnapshot?
     private(set) var checkingConnection = false
     private(set) var network: NetworkKind = .unknown
+    /// Timed approvals in force, and what was signed under them (§4.4.1).
+    private(set) var timedGrants: [TimedGrant] = []
+    private(set) var autoSignatures: [AutoSignature] = []
     /// Last request from / last delivery to each desktop.
     private(set) var activity: [String: DesktopActivity] = [:]
 
     // Settings (app-group defaults).
     var reuseMinutes: Int { didSet { defaults.set(reuseMinutes, forKey: "reuseMinutes"); authCache.reuseWindow = TimeInterval(reuseMinutes * 60) } }
+    /// Preselected in the approval sheet for timed keys, in seconds; 0 = once (§4.4.1).
+    var timedDefaultSeconds: Int { didSet { defaults.set(timedDefaultSeconds, forKey: "timedDefaultSeconds") } }
     var phoneName: String { didSet { defaults.set(phoneName, forKey: "phoneName") } }
     /// Hex APNs token. Registered with relays only (§6.5), never sent to desktops.
     private(set) var apnsToken: String
@@ -68,12 +73,13 @@ final class AppModel {
         defaults = AppConfig.appGroup.flatMap(UserDefaults.init(suiteName:)) ?? .standard
         let reuse = defaults.integer(forKey: "reuseMinutes")
         reuseMinutes = reuse
+        timedDefaultSeconds = defaults.integer(forKey: "timedDefaultSeconds")
         phoneName = defaults.string(forKey: "phoneName") ?? UIDevice.current.name
         apnsToken = defaults.string(forKey: "apnsToken") ?? ""
         authCache = AuthenticationContextCache(reuseWindow: TimeInterval(reuse * 60))
         let backend = AppConfig.signingBackend
         usesSoftwareKeys = !backend.isHardwareBacked
-        keyStore = KeychainSSHKeyStore(storage: AppConfig.sshKeyStorage, backend: backend)
+        keyStore = KeychainSSHKeyStore(storage: AppConfig.sshKeyStorage, timedStorage: AppConfig.timedKeyStorage, backend: backend)
         loadIdentity()
         defaults.removeObject(forKey: "relayOverride") // §6.4: the relay is the desktop's choice
         refresh()
@@ -119,6 +125,8 @@ final class AppModel {
         // §4.1: only requests from paired, confirmed desktops are approvable.
         pending = (try? container.approvableRequests(now: now)) ?? []
         pendingUnpairs = container.tombstones.count
+        timedGrants = container.timedGrants()
+        autoSignatures = container.autoSignatures()
         activity = container.activities()
         if let p = presentedRequest, !pending.contains(where: { $0.id == p.id }) { presentedRequest = nil }
     }
@@ -207,6 +215,7 @@ final class AppModel {
     }
 
     func deleteKey(_ key: SSHKey) {
+        container.revokeTimedGrants { $0.keyID == key.id }
         do { try keyStore.delete(id: key.id) } catch { banner = String(localized: "Could not delete the key.") }
         keysChanged()
     }
@@ -404,7 +413,8 @@ final class AppModel {
 
     /// Signs and delivers. Biometry keys always evaluate Face ID first (or reuse the
     /// in-memory context while the reuse window is open); presence keys sign directly.
-    func approve(_ p: PendingRequest) async {
+    /// `timed`: also approve matching requests for this many seconds (§4.4.1).
+    func approve(_ p: PendingRequest, timed: Int64? = nil) async {
         guard let responder else { return }
         guard !p.isExpired(now: now) else { finish(p); banner = String(localized: "Request expired."); return }
         do {
@@ -413,8 +423,16 @@ final class AppModel {
             // user_presence: Face ID or passcode; biometry: Face ID only. Not for invalidated keys.
             if let key, !key.invalidated, let laPolicy = key.policy.laPolicy {
                 let s = summary(for: p)
-                context = try await authCache.evaluatedContext(
-                    reason: String(localized: "Approve \(s.title) for \(p.desktopName)"), policy: laPolicy)
+                if let timed {
+                    // Never from the "Reuse Face ID" cache: starting one always asks.
+                    let ctx = LAContext()
+                    let minutes = Duration.seconds(timed).formatted(.units(allowed: [.minutes], width: .wide))
+                    try await ctx.evaluatePolicy(laPolicy, localizedReason: String(localized: "Approve \(s.title) for \(p.desktopName) for \(minutes)"))
+                    context = ctx
+                } else {
+                    context = try await authCache.evaluatedContext(
+                        reason: String(localized: "Approve \(s.title) for \(p.desktopName)"), policy: laPolicy)
+                }
             }
             guard !p.isExpired(now: now) else { finish(p); banner = String(localized: "Request expired."); return }
             let result = try responder.approval(for: p, context: context, now: now)
@@ -424,6 +442,11 @@ final class AppModel {
                 try? container.keyIndex.save(((try? keyStore.list()) ?? []).map(KeyIndexEntry.init))
                 refresh()
                 notice = RequestSummary.invalidatedMessage(storage: key?.storage ?? .secureEnclave)
+            } else if let timed, let key {
+                let g = try? container.startTimedApproval(for: p, key: key, seconds: timed)
+                refresh()
+                banner = g == nil ? String(localized: "Signed once. The timed approval couldn't be started.")
+                    : String(localized: "Signed. Matching requests are approved for now.")
             } else {
                 banner = String(localized: "Signed.")
             }
@@ -433,6 +456,21 @@ final class AppModel {
             log.error("approve failed: \(String(describing: type(of: error)), privacy: .public)")
             banner = message(for: error)
         }
+    }
+
+    func revokeTimedApproval(id: String) {
+        container.revokeTimedGrants { $0.id == id }
+        refresh()
+    }
+
+    func revokeAllTimedApprovals() {
+        container.revokeAllTimedGrants()
+        refresh()
+    }
+
+    func clearAutoSignatures() {
+        container.clearAutoSignatures()
+        refresh()
     }
 
     func deny(_ p: PendingRequest) async {
@@ -644,6 +682,8 @@ final class AppModel {
         for d in all { container.unpair(desktopID: d.id) }
         await deliverPendingUnpairs()
         container.clearTombstones()
+        container.revokeAllTimedGrants()
+        container.clearAutoSignatures()
         try? container.desktops.save([])
         for p in pending { container.pending.delete(id: p.id) }
         for n in container.pendingNotices(now: now) { container.removePendingNotice(id: n.id) }
