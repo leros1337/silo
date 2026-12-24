@@ -147,7 +147,7 @@ Each key has a policy for how its use is approved:
 - **Face ID or passcode** (default): survives Face ID and Touch ID changes.
 - **Face ID only, strict**: bound to the enrolled biometrics. Adding a fingerprint or appearance, or resetting Face ID, destroys the key. The app detects this and offers a replacement.
 - **Tap to approve**: the device must be unlocked, and you tap Approve in the notification.
-- **Face ID, then timed**: after Face ID or the passcode you can approve matching requests (Git signing, or logins to one server) from one computer for 5, 15 or 60 minutes (Settings has the default, "Once" at first). Silo then signs them in the background and shows a silent notification for each. **Less secure**: only the app asks for Face ID, not the Secure Enclave, and any program on that computer can use the key while the approval lasts. Needs a new key and a current `silo-agent`.
+- **Face ID, then timed**: after Face ID or the passcode you can approve matching requests (Git signing, or logins to one server) from one computer for 5, 15 or 60 minutes (Settings has the default, "Once" at first). Silo then signs them in the background and shows a silent notification for each. **Less secure**: only the app asks for Face ID, not the Secure Enclave, and any program on that computer can use the key while the approval lasts. Needs a new key, Silo 1.2 or later and `silo-agent` 0.6.0 or later.
 
 ## Security model
 
