@@ -267,6 +267,23 @@ func TestPairConfirmAcceptsAllKeyPolicies(t *testing.T) {
 	}
 }
 
+func TestTimedKeys(t *testing.T) {
+	for policy, want := range map[string]bool{msg.PolicyPresence: true, msg.PolicyBiometry: false} {
+		f := newFixture(t)
+		keys := f.phone.KeyInfos()
+		keys[0].Policy, keys[0].Timed = policy, true
+		env := f.sealFromPhone(proto.KindPairConfirm, proto.RandomID(),
+			msg.PairConfirm{Secret: f.secret, Phone: f.phone.Info(), Keys: keys})
+		f.decideWhenAsked(true)
+		if code := f.post(env); code != http.StatusOK {
+			t.Fatalf("%s: got %d", policy, code)
+		}
+		if p, _ := f.store.Get(f.phone.ID()); p.Keys[0].Timed != want || p.Keys[0].Policy != policy {
+			t.Fatalf("stored %+v", p.Keys)
+		}
+	}
+}
+
 func TestPairConfirmWithoutSessionIsNotDecrypted(t *testing.T) {
 	f := newFixture(t)
 	env, _ := f.phone.PairConfirm(f.payload())

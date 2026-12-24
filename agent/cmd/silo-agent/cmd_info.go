@@ -33,16 +33,18 @@ import (
 type keyStatus struct {
 	Name        string `json:"name"`
 	Policy      string `json:"policy"`
+	Timed       bool   `json:"timed,omitempty"`
 	Storage     string `json:"storage,omitempty"`
 	Fingerprint string `json:"fingerprint"`
 }
 
 // keyLabel is "<policy label>" plus the software-key warning (§4.4).
-func keyLabel(policy, storage string) string {
+func keyLabel(policy string, timed bool, storage string) string {
+	label := msg.KeyPolicyLabel(policy, timed)
 	if msg.IsSoftware(storage) {
-		return msg.PolicyLabel(policy) + ", " + msg.SoftwareKeyLabel
+		return label + ", " + msg.SoftwareKeyLabel
 	}
-	return msg.PolicyLabel(policy)
+	return label
 }
 
 type phoneStatus struct {
@@ -160,7 +162,7 @@ func cmdStatus(e *env, args []string) error {
 	for _, p := range st.Phones() {
 		ps := phoneStatus{ID: p.ID, Name: p.Name, Fingerprint: msg.Fingerprint(p.Sig), Push: p.Grant != nil, PairedAt: p.PairedAt}
 		for _, k := range p.Keys {
-			ps.Keys = append(ps.Keys, keyStatus{Name: k.Name, Policy: k.Policy, Storage: k.Storage, Fingerprint: sshwire.Fingerprint(k.Blob)})
+			ps.Keys = append(ps.Keys, keyStatus{Name: k.Name, Policy: k.Policy, Timed: k.Timed, Storage: k.Storage, Fingerprint: sshwire.Fingerprint(k.Blob)})
 		}
 		r.Phones = append(r.Phones, ps)
 	}
@@ -242,7 +244,7 @@ func cmdStatus(e *env, args []string) error {
 		}
 		e.printf("  %s [%s]  id=%s  paired=%s  %s\n", p.Name, p.Fingerprint, p.ID, p.PairedAt.Local().Format("2006-01-02 15:04"), push)
 		for _, k := range p.Keys {
-			e.printf("    - %s  %s  (%s)\n", k.Name, k.Fingerprint, keyLabel(k.Policy, k.Storage))
+			e.printf("    - %s  %s  (%s)\n", k.Name, k.Fingerprint, keyLabel(k.Policy, k.Timed, k.Storage))
 		}
 	}
 	return nil
@@ -432,7 +434,7 @@ func renderKeys(w io.Writer, phones []store.Phone, email, only string, cfg confi
 				continue
 			}
 			n++
-			p("# %s on %s [%s] (%s, %s)\n", k.Name, ph.Name, msg.Fingerprint(ph.Sig), keyLabel(k.Policy, k.Storage), sshwire.Fingerprint(k.Blob))
+			p("# %s on %s [%s] (%s, %s)\n", k.Name, ph.Name, msg.Fingerprint(ph.Sig), keyLabel(k.Policy, k.Timed, k.Storage), sshwire.Fingerprint(k.Blob))
 			if alg == sshwire.MLDSA87Algorithm {
 				p("# warning: %s\n", sshwire.MLDSA87Warning)
 			}

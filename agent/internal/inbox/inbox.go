@@ -515,7 +515,8 @@ func (h *Handler) phoneRecord(from string, info msg.PhoneInfo, keys []msg.KeyInf
 		if storage == msg.StorageSecureEnclave {
 			storage = "" // the default is stored as absent
 		}
-		rec.Keys = append(rec.Keys, store.Key{Name: k.Name, Blob: k.Blob, Policy: k.Policy, Storage: storage})
+		rec.Keys = append(rec.Keys, store.Key{Name: k.Name, Blob: k.Blob, Policy: k.Policy,
+			Timed: k.Timed && k.Policy == msg.PolicyPresence, Storage: storage})
 	}
 	return rec, 0, nil
 }
