@@ -132,6 +132,8 @@ public struct AutoSignature: Codable, Hashable, Sendable, Identifiable {
     public var detail: String
     public var desktopName: String
     public var keyName: String
+    /// Absent in entries from older builds.
+    public var kind: RequestKind?
 }
 
 /// One small file per value, so the app and the extension never rewrite each
@@ -160,8 +162,12 @@ extension AppGroupContainer {
 
     /// Active timed approvals, oldest first. Expired ones are deleted.
     public func timedGrants(clock: TimedClock = .system) -> [TimedGrant] {
-        grantFiles.all().compactMap { f -> TimedGrant? in
-            if let g = f.value, g.isActive(clock) { return g }
+        let names = Dictionary(desktops.load().map { ($0.id, $0.displayName) }, uniquingKeysWith: { a, _ in a })
+        return grantFiles.all().compactMap { f -> TimedGrant? in
+            if var g = f.value, g.isActive(clock) {
+                g.desktopName = names[g.desktopID] ?? g.desktopName // renamed since?
+                return g
+            }
             // Unreadable may just mean "not yet": only delete what is known to be over.
             if f.value != nil { try? FileManager.default.removeItem(at: f.url) }
             return nil
@@ -246,7 +252,7 @@ public struct TimedSigner: Sendable {
         // Recorded first: no automatic signature leaves the phone without a trace.
         let name = UUID().uuidString
         let entry = AutoSignature(id: name, at: clock.now(), title: g.scope.title, detail: g.scope.detail,
-                                  desktopName: g.desktopName, keyName: g.keyName)
+                                  desktopName: g.desktopName, keyName: g.keyName, kind: g.scope.kind)
         guard (try? container.record(entry, name: name)) != nil else { return nil }
         do {
             let outcome = try await deliver(result.envelope, target)

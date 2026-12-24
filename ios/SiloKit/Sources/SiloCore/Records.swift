@@ -6,7 +6,11 @@ import SiloProtocol
 /// the NSE can verify senders).
 public struct DesktopRecord: Codable, Hashable, Sendable, Identifiable {
     public var id: String
+    /// The computer's own name, from the pairing QR. Compared with `ctx.desktop` (§4.1).
     public var name: String
+    /// The user's name for it, on this phone only; never sent anywhere.
+    /// Set with `AppGroupContainer.renameDesktop`.
+    public internal(set) var customName: String?
     public var os: String?
     public var kem: Data
     public var sig: Data
@@ -43,6 +47,8 @@ public struct DesktopRecord: Codable, Hashable, Sendable, Identifiable {
     /// while running an agent that ignored them learns them after its upgrade.
     public static let featureReannounceInterval: TimeInterval = 3 * 86_400
 
+    /// What the app and notifications call this computer.
+    public var displayName: String { customName ?? name }
     public var isConfirmed: Bool { confirmed ?? true }
     /// A confirmed desktop that doesn't know this app's current features yet, or
     /// was last told them `featureReannounceInterval` or longer ago.

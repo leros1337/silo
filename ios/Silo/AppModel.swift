@@ -335,12 +335,15 @@ final class AppModel {
     }
 
     private func save(_ updated: [DesktopRecord]) {
-        var all = container.desktops.load()
-        for u in updated {
-            if let i = all.firstIndex(where: { $0.id == u.id }) { all[i] = u }
-        }
-        try? container.desktops.save(all)
+        for u in updated { try? container.replaceDesktop(u) } // keeps a name the user set meanwhile
         refresh()
+    }
+
+    /// Sets the user's own name for a desktop (empty = back to its own). Returns the name now shown.
+    func renameDesktop(_ d: DesktopRecord, to name: String) -> String {
+        do { try container.renameDesktop(id: d.id, to: name) } catch { banner = message(for: error) }
+        refresh()
+        return desktops.first { $0.id == d.id }?.displayName ?? d.displayName
     }
 
     /// App-side fallback when the NSE did not store the request (or for a
@@ -359,7 +362,7 @@ final class AppModel {
                 return p
             case let .pairing(d, status):
                 refresh()
-                banner = status == .paired ? String(localized: "Paired with \(d.name).") : PairingOutcome.declined.message
+                banner = status == .paired ? String(localized: "Paired with \(d.displayName).") : PairingOutcome.declined.message
                 // §6.8: a relay_update that overtook the pair_ack was applied on confirmation.
                 if status == .paired, d.isRelayChangePending { Task { await relaySync() } }
                 return nil
@@ -429,11 +432,11 @@ final class AppModel {
                     // Never from the "Reuse Face ID" cache: starting one always asks.
                     let ctx = LAContext()
                     let minutes = Duration.seconds(timed).formatted(.units(allowed: [.minutes], width: .wide))
-                    try await ctx.evaluatePolicy(laPolicy, localizedReason: String(localized: "Approve \(s.title) for \(p.desktopName) for \(minutes)"))
+                    try await ctx.evaluatePolicy(laPolicy, localizedReason: String(localized: "Approve \(s.title) for \(s.desktopName) for \(minutes)"))
                     context = ctx
                 } else {
                     context = try await authCache.evaluatedContext(
-                        reason: String(localized: "Approve \(s.title) for \(p.desktopName)"), policy: laPolicy)
+                        reason: String(localized: "Approve \(s.title) for \(s.desktopName)"), policy: laPolicy)
                 }
             }
             guard !p.isExpired(now: now) else { finish(p); banner = String(localized: "Request expired."); return }
@@ -647,7 +650,7 @@ final class AppModel {
     func desktopUnpairedUs(_ d: DesktopRecord) {
         relayWarnings[d.id] = nil
         refresh()
-        notice = UnpairText.unpairedByDesktop(d.name)
+        notice = UnpairText.unpairedByDesktop(d.displayName)
         Task { await relaySync() }
     }
 
@@ -659,7 +662,7 @@ final class AppModel {
     func desktopChangedRelay(_ d: DesktopRecord) {
         relayWarnings[d.id] = nil
         refresh()
-        banner = RelayChangeText.banner(d.name, host: d.relayURL.map { $0.host ?? $0.absoluteString })
+        banner = RelayChangeText.banner(d.displayName, host: d.relayURL.map { $0.host ?? $0.absoluteString })
         Task { await relaySync() }
     }
 

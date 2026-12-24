@@ -19,9 +19,7 @@ struct SettingsView: View {
                         Text("15 minutes").tag(15)
                     }
                 } header: {
-                    Text("Approval")
-                } footer: {
-                    Text("For \(BiometryKind.current.name) keys: after one successful \(BiometryKind.current.name), approve further requests without scanning again for this long, while the app stays running.")
+                    InfoHeader("Approval", info: Text("For \(BiometryKind.current.name) keys: after one successful \(BiometryKind.current.name), approve further requests without scanning again for this long, while the app stays running."))
                 }
 
                 Section {
@@ -30,20 +28,7 @@ struct SettingsView: View {
                     }
                     .accessibilityIdentifier("timed-default")
                 } header: {
-                    Text("Timed keys")
-                } footer: {
-                    Text(Strings.timedDefaultFooter)
-                }
-
-                Section("This iPhone") {
-                    TextField("Name shown on desktops", text: $model.phoneName)
-                    LabeledContent("Fingerprint") { Text(model.phoneFingerprint).font(.callout.monospaced()).textSelection(.enabled) }
-                    if model.pendingUnpairs > 0 {
-                        LabeledContent("Unpair pending delivery", value: "\(model.pendingUnpairs)")
-                    }
-                    LabeledContent("Device ID") { Text(model.deviceID).font(.caption.monospaced()).textSelection(.enabled) }
-                    LabeledContent("Push", value: model.apnsToken.isEmpty ? String(localized: "Not registered") : String(localized: "Registered"))
-                    LabeledContent("Keys", value: model.showsSoftwareKeyNotices ? String(localized: "Software (simulator)") : String(localized: "Secure Enclave"))
+                    InfoHeader("Timed keys", info: Text(Strings.timedDefaultFooter))
                 }
 
                 Section {
@@ -60,9 +45,18 @@ struct SettingsView: View {
                     }
                     if relays.isEmpty { Text("No relays").foregroundStyle(.secondary) }
                 } header: {
-                    Text("Relays")
-                } footer: {
-                    Text("Silo unregisters from relays no desktop uses. To move a desktop to another relay, run `silo-agent relay set <url>` on it.")
+                    InfoHeader("Relays", info: Text("Silo unregisters from relays no desktop uses. To move a desktop to another relay, run `silo-agent relay set <url>` on it."))
+                }
+
+                Section("This iPhone") {
+                    TextField("Name shown on desktops", text: $model.phoneName)
+                    LabeledContent("Fingerprint") { Text(model.phoneFingerprint).font(.callout.monospaced()).textSelection(.enabled) }
+                    if model.pendingUnpairs > 0 {
+                        LabeledContent("Unpair pending delivery", value: "\(model.pendingUnpairs)")
+                    }
+                    LabeledContent("Device ID") { Text(model.deviceID).font(.caption.monospaced()).textSelection(.enabled) }
+                    LabeledContent("Push", value: model.apnsToken.isEmpty ? String(localized: "Not registered") : String(localized: "Registered"))
+                    LabeledContent("Keys", value: model.showsSoftwareKeyNotices ? String(localized: "Software (simulator)") : String(localized: "Secure Enclave"))
                 }
 
                 Section {
@@ -96,7 +90,7 @@ struct SettingsView: View {
                                 titleVisibility: .visible, presenting: relayToForget) { relay in
                 Button("Forget and unpair", role: .destructive) { Task { await model.forgetRelay(relay) } }
             } message: { relay in
-                Text("Forgetting this relay unpairs: \(relay.usedBy.map(\.name).formatted(.list(type: .and)))")
+                Text("Forgetting this relay unpairs: \(relay.usedBy.map(\.displayName).formatted(.list(type: .and)))")
             }
         }
     }
@@ -123,7 +117,7 @@ private struct RelayRow: View {
                     if relay.usedBy.isEmpty {
                         Text("Not used")
                     } else {
-                        Text("Used by: \(relay.usedBy.map(\.name).formatted(.list(type: .and)))")
+                        Text("Used by: \(relay.usedBy.map(\.displayName).formatted(.list(type: .and)))")
                     }
                 }
                 .font(.footnote).foregroundStyle(.secondary)
