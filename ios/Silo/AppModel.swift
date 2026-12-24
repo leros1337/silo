@@ -119,7 +119,12 @@ final class AppModel {
     }
 
     func refresh() {
-        keys = (try? keyStore.list()) ?? []
+        if let stored = try? keyStore.list() {
+            keys = stored
+            container.updateKeyIndex(stored)
+        } else {
+            keys = [] // unreadable, not empty: keep the key index
+        }
         container.pruneUnconfirmed() // §5: unconfirmed desktops expire after 10 minutes
         desktops = container.desktops.load()
         // §4.1: only requests from paired, confirmed desktops are approvable.
@@ -208,7 +213,6 @@ final class AppModel {
         do {
             return try keyStore.exportOpenSSH(keyID: key.id, passphrase: passphrase, context: context)
         } catch KeyStoreError.invalidated {
-            try? container.keyIndex.save(((try? keyStore.list()) ?? []).map(KeyIndexEntry.init))
             refresh()
             throw KeyStoreError.invalidated
         }
@@ -222,7 +226,6 @@ final class AppModel {
 
     private func keysChanged() {
         refresh()
-        try? container.keyIndex.save(keys.map(KeyIndexEntry.init))
         Task { await syncAll() }
     }
 
@@ -231,7 +234,6 @@ final class AppModel {
     func checkKeyInvalidation() {
         guard let newly = try? keyStore.checkInvalidation(), !newly.isEmpty else { return }
         refresh()
-        try? container.keyIndex.save(keys.map(KeyIndexEntry.init))
         notice = RequestSummary.invalidatedKeyMessage + "\n" + newly.map(\.name).joined(separator: ", ")
     }
 
@@ -439,7 +441,6 @@ final class AppModel {
             try await send(result.envelope, for: p)
             if result.keyInvalidated {
                 // The desktop got {"status":"error","error":"key invalidated by a Face ID change on the phone"}.
-                try? container.keyIndex.save(((try? keyStore.list()) ?? []).map(KeyIndexEntry.init))
                 refresh()
                 notice = RequestSummary.invalidatedMessage(storage: key?.storage ?? .secureEnclave)
             } else if let timed, let key {
