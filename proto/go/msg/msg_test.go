@@ -122,6 +122,17 @@ func TestPolicies(t *testing.T) {
 	}
 }
 
+func TestTimedKeys(t *testing.T) {
+	raw, _ := json.Marshal(KeyInfo{Name: "k", Blob: []byte{1}, Policy: PolicyPresence, Timed: true})
+	if string(raw) != `{"name":"k","blob":"AQ","policy":"presence","timed":true}` {
+		t.Fatalf("%s", raw)
+	}
+	if KeyPolicyLabel(PolicyPresence, true) != TimedLabel || KeyPolicyLabel(PolicyPresence, false) != "tap to approve" ||
+		KeyPolicyLabel(PolicyBiometry, true) != "Face ID only, strict" {
+		t.Fatal("labels")
+	}
+}
+
 func TestKeyStorage(t *testing.T) {
 	raw, _ := json.Marshal(KeyInfo{Name: "k", Blob: []byte{1}, Policy: PolicyUserPresence})
 	if strings.Contains(string(raw), "storage") {

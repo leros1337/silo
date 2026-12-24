@@ -125,7 +125,7 @@ func cmdPair(e *env, args []string) error {
 	}
 	e.printf("\nPaired with %q (fingerprint %s), %d key(s):\n", p.Name, msg.Fingerprint(p.Sig), len(p.Keys))
 	for _, k := range p.Keys {
-		e.printf("  - %s  %s  (%s)\n", k.Name, sshwire.Fingerprint(k.Blob), keyLabel(k.Policy, k.Storage))
+		e.printf("  - %s  %s  (%s)\n", k.Name, sshwire.Fingerprint(k.Blob), keyLabel(k.Policy, k.Timed, k.Storage))
 	}
 	e.printf("\nRun `silo-agent keys` for the public keys and git/ssh setup.\n")
 	return nil

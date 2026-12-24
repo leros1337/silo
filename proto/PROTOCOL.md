@@ -121,15 +121,17 @@ requires `env.from == phone.id == deviceID(phone.sig)` and verifies `sig` with
     "desktop": "mac-studio",
     "process": { "pid": 4242, "name": "git", "path": "/usr/bin/git",
                  "chain": ["ssh", "git", "zsh"] },
-    "session_bind": { "host_key": "<b64u SSH host key blob>", "forwarded": false }
+    "session_bind": { "host_key": "<b64u SSH host key blob>", "forwarded": false,
+                      "signature": "<b64u SSH signature blob>" },
+    "local": true
   },
   "reply": { "endpoints": ["http://100.101.102.103:7465"], "relay": true }
 }
 ```
 
 `ctx` is advisory (desktop-supplied). The phone MUST independently classify
-`data` (§7) and show that as the primary description. `ctx.process` and
-`ctx.session_bind` are optional.
+`data` (§7) and show that as the primary description. `ctx.process`,
+`ctx.session_bind` and `ctx.local` are optional (§4.1.2).
 
 **Which desktop.** The phone identifies the sender by the envelope's
 authenticated `from`, and shows the name stored **at pairing** plus that
@@ -255,6 +257,25 @@ action's key does not list it.
 > nothing but the desktop, and needs a relay update for the new kind, so it is
 > left out of v1.1.
 
+#### 4.1.2 Origin: `session_bind` and `local`
+
+- `session_bind.forwarded` is true once **any** client has asked to bind the
+  agent connection for forwarding, even if that bind was refused: from then on
+  requests may come from the remote host, including logins to a further host.
+- `session_bind.signature` is the server's signature blob over the session id,
+  from OpenSSH's `session-bind@openssh.com`. It is present only when the bind is
+  for the session id in `data`. The phone can then check for itself that the
+  server holding `host_key` takes part in the session being signed.
+- `local` is true only when the agent has positive evidence that the request
+  comes from a process on the desktop: the connection was never bound for
+  forwarding, and either the login matches a bind, or there was no bind attempt
+  and the client process is known. An `ssh` client that asks for anything but a
+  login is forwarding for a remote host (OpenSSH before 8.9 doesn't bind).
+  Absent means unknown.
+
+All three are still the desktop's word, except what `signature` proves.
+Older phones ignore the new fields.
+
 ### 4.2 `sign_response` (phone → desktop)
 
 Envelope `id` **equals** the request id.
@@ -313,6 +334,52 @@ from the notification without opening the app. The phone detects invalidated
 creation) and tells the user to create a new key and replace it on their
 servers, instead of showing a generic signing error. Receivers treat an unknown
 policy as an error (`400`).
+
+A key with `"policy": "presence"` may also carry `"timed": true`: a **"Face ID,
+then timed"** key (§4.4.1). It is a flag and not a policy value because desktops
+that predate it would reject the whole key list. They show "tap to approve".
+
+#### 4.4.1 Timed approvals
+
+For a `timed` key the phone may offer, next to "approve once", to approve
+matching requests for 5, 15 or 60 minutes. "Once" is preselected unless the user
+chose another default in the app's settings; a default never skips the approval. The notification extension
+then signs them, since the app is normally in the background.
+
+**Weaker than the Face ID policies.** An extension can't show Face ID, so the
+key's access control is that of `presence`, and only the app asks for Face ID or
+the passcode. The app MUST say that these keys are less secure where they are
+created, imported and shown. Other keys can't be converted, and never get a
+timed approval.
+
+A timed approval:
+
+- starts only after a fresh Face ID / passcode check (never a reused one), and
+  only once the request it was started from has been signed and delivered;
+- covers one desktop, one key and one scope. The scope is what the phone derived
+  from `data`: **Git signing** (SSHSIG, namespace `git`), or **SSH login** as one
+  user to one server host key;
+- ends at its time limit by wall clock *or* by time since boot, whichever comes
+  first; on a restart; when the user revokes it (app or notification); and when
+  the key is deleted or the desktop is unpaired, paired again or reset.
+
+A request is signed automatically only if an active approval matches and:
+
+- the phone is unlocked (the key is `WhenUnlockedThisDeviceOnly`);
+- `ctx.local` is true, `forwarded` isn't, and there is no `ctx.action`;
+- for logins, `session_bind.signature` verifies with `host_key` over the session
+  id in `data`, and matches the host key in `data` if it is hostbound. RSA host
+  keys aren't supported;
+- for Git signatures there is no `session_bind` at all.
+
+Anything else is shown for approval as usual. Every automatic signature is
+recorded before it is sent and shown as a silent notification with "Revoke".
+
+**What it doesn't protect against.** While an approval is active, any program on
+that desktop, including malware, can use the key within the scope. For Git the
+phone sees only a hash, so the approval covers every commit and tag, in any
+repository. `local` is the desktop's claim. Approvals aren't tied to a terminal
+session: the phone couldn't verify that.
 
 ### 4.5 `pair_revoke` (either direction)
 

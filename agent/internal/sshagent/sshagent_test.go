@@ -147,7 +147,7 @@ func TestSessionBind(t *testing.T) {
 	h := newHarness(t)
 	sid1, sid2 := []byte("session-one-0123456789abcdef0123"), []byte("session-two-0123456789abcdef0123")
 	hk1, p1 := sessionBind(t, sid1, false, false)
-	hk2, p2 := sessionBind(t, sid2, true, false)
+	hk2, p2 := sessionBind(t, sid2, false, false)
 	for _, p := range [][]byte{p1, p2} {
 		if _, err := h.client.Extension("session-bind@openssh.com", p); err != nil {
 			t.Fatalf("bind: %v", err)
@@ -158,15 +158,85 @@ func TestSessionBind(t *testing.T) {
 	if _, err := h.client.Sign(h.pub, sshwire.UserAuthData(sid1, "git", false, keyBlob, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if sb := h.signer.last().SessionBind; sb == nil || string(sb.HostKey) != string(hk1) || sb.Forwarded {
+	if sb := h.signer.last().SessionBind; sb == nil || string(sb.HostKey) != string(hk1) || sb.Forwarded || !h.signer.last().Local {
 		t.Fatalf("bind for sid1: %+v", sb)
+	}
+	// The phone can check the host key itself: the signature is over sid1.
+	hk, _ := ssh.ParsePublicKey(hk1)
+	sig := new(ssh.Signature)
+	if err := ssh.Unmarshal(h.signer.last().SessionBind.Signature, sig); err != nil {
+		t.Fatal(err)
+	}
+	if err := hk.Verify(sid1, sig); err != nil {
+		t.Fatal(err)
 	}
 	// Other data falls back to the most recent bind.
 	if _, err := h.client.Sign(h.pub, sshwire.SSHSIGData("git", "sha512", make([]byte, 64))); err != nil {
 		t.Fatal(err)
 	}
-	if sb := h.signer.last().SessionBind; sb == nil || string(sb.HostKey) != string(hk2) || !sb.Forwarded {
+	if sb := h.signer.last().SessionBind; sb == nil || string(sb.HostKey) != string(hk2) || sb.Signature != nil || h.signer.last().Local {
 		t.Fatalf("fallback bind: %+v", sb)
+	}
+	// So does a login for a session nobody bound.
+	if _, err := h.client.Sign(h.pub, sshwire.UserAuthData([]byte("other"), "git", false, keyBlob, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if sc := h.signer.last(); sc.SessionBind.Signature != nil || sc.Local {
+		t.Fatalf("unmatched session: %+v", sc)
+	}
+}
+
+// ssh -A to a host, then ssh from there to another one: the second bind isn't a
+// forwarding bind, but the request still comes from the remote host.
+func TestForwardedIsSticky(t *testing.T) {
+	for _, corrupt := range []bool{false, true} {
+		h := newHarness(t)
+		sid := []byte("inner")
+		_, outer := sessionBind(t, []byte("outer"), true, corrupt)
+		_, inner := sessionBind(t, sid, false, false)
+		_, _ = h.client.Extension("session-bind@openssh.com", outer) // ssh ignores a refusal
+		for _, bound := range []bool{false, true} {
+			if bound {
+				if _, err := h.client.Extension("session-bind@openssh.com", inner); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, data := range [][]byte{sshwire.UserAuthData(sid, "git", false, h.pub.Marshal(), nil),
+				sshwire.SSHSIGData("git", "sha512", make([]byte, 64))} {
+				if _, err := h.client.Sign(h.pub, data); err != nil {
+					t.Fatal(err)
+				}
+				if sc := h.signer.last(); sc.SessionBind == nil || !sc.SessionBind.Forwarded || sc.Local {
+					t.Fatalf("corrupt=%v bound=%v: %+v", corrupt, bound, sc)
+				}
+			}
+		}
+	}
+}
+
+func TestLocalWithoutBinds(t *testing.T) {
+	login := sshwire.UserAuthData([]byte("s"), "git", false, []byte("k"), nil)
+	gitSig := sshwire.SSHSIGData("git", "sha512", make([]byte, 64))
+	for _, c := range []struct {
+		name  string
+		proc  *msg.Process
+		tried bool
+		data  []byte
+		want  bool
+	}{
+		{"ssh-keygen", &msg.Process{Name: "ssh-keygen"}, false, gitSig, true},
+		{"silo-agent sign", &msg.Process{Name: "silo-agent"}, false, gitSig, true},
+		{"ssh login", &msg.Process{Name: "ssh"}, false, login, true},
+		{"old ssh forwarding", &msg.Process{Name: "ssh"}, false, gitSig, false},
+		{"old ssh forwarding (Windows)", &msg.Process{Name: "SSH.EXE"}, false, gitSig, false},
+		{"unknown peer", nil, false, gitSig, false},
+		{"nameless peer", &msg.Process{PID: 4}, false, gitSig, false},
+		{"refused bind", &msg.Process{Name: "ssh"}, true, login, false},
+	} {
+		a := &connAgent{proc: c.proc, bindTried: c.tried}
+		if sb, local := a.origin(c.data); local != c.want || sb != nil {
+			t.Errorf("%s: local=%v bind=%+v", c.name, local, sb)
+		}
 	}
 }
 

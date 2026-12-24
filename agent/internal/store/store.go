@@ -26,6 +26,8 @@ type Key struct {
 	Name   string    `json:"name"`
 	Blob   proto.B64 `json:"blob"`
 	Policy string    `json:"policy"`
+	// Timed marks a "Face ID, then timed" key (§4.4); Policy is then "presence".
+	Timed bool `json:"timed,omitempty"`
 	// Storage is "" (Secure Enclave) or msg.StorageSoftware.
 	Storage string `json:"storage,omitempty"`
 }

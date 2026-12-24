@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -119,7 +120,7 @@ func (s *Server) ServeConn(ctx context.Context, c net.Conn) {
 type bind struct {
 	hostKey   []byte
 	sessionID []byte
-	forwarded bool
+	signature []byte
 }
 
 // connAgent is the per-connection agent.ExtendedAgent.
@@ -130,6 +131,12 @@ type connAgent struct {
 
 	mu    sync.Mutex
 	binds []bind
+	// forwarded: a client asked to bind this connection for agent forwarding,
+	// so everything after that may come from the remote host. Sticky, and set
+	// even when the bind itself is refused.
+	forwarded bool
+	// bindTried: some session-bind was attempted, valid or not.
+	bindTried bool
 }
 
 var _ agent.ExtendedAgent = (*connAgent)(nil)
@@ -154,7 +161,8 @@ func (a *connAgent) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error)
 }
 
 func (a *connAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.SignatureFlags) (*ssh.Signature, error) {
-	sc := &msg.SignContext{Desktop: a.s.Desktop, Process: a.proc, SessionBind: a.bindFor(data)}
+	sb, local := a.origin(data)
+	sc := &msg.SignContext{Desktop: a.s.Desktop, Process: a.proc, SessionBind: sb, Local: local}
 	blob, err := a.s.Signer.Sign(a.ctx, key.Marshal(), data, uint32(flags), sc)
 	if err != nil {
 		return nil, err
@@ -166,28 +174,45 @@ func (a *connAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.Si
 	return sig, nil
 }
 
-// bindFor picks the session-bind matching the session id of a userauth
-// request, else the most recent bind on this connection.
-func (a *connAgent) bindFor(data []byte) *msg.SessionBind {
+// origin describes where a request comes from: the session-bind matching the
+// session id of a userauth request (else the most recent bind on this
+// connection), and whether the request is known to be local (§4.1.2).
+func (a *connAgent) origin(data []byte) (*msg.SessionBind, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	login := sshwire.Classify(data).Kind == sshwire.KindUserAuth
 	if len(a.binds) == 0 {
-		return nil
+		if a.forwarded {
+			return &msg.SessionBind{Forwarded: true}, false
+		}
+		// ssh itself only signs logins. Anything else arriving from an ssh
+		// process is a forwarded agent of a client too old to bind (< 8.9).
+		return nil, !a.bindTried && a.proc != nil && a.proc.Name != "" && (login || !isSSHClient(a.proc.Name))
 	}
-	pick := a.binds[len(a.binds)-1]
-	if sshwire.Classify(data).Kind == sshwire.KindUserAuth && len(data) >= 4 {
+	pick, matched := a.binds[len(a.binds)-1], false
+	if login && len(data) >= 4 {
 		n := binary.BigEndian.Uint32(data)
 		if uint64(n) <= uint64(len(data)-4) {
 			sid := data[4 : 4+n]
 			for _, b := range a.binds {
 				if bytes.Equal(b.sessionID, sid) {
-					pick = b
+					pick, matched = b, true
 					break
 				}
 			}
 		}
 	}
-	return &msg.SessionBind{HostKey: pick.hostKey, Forwarded: pick.forwarded}
+	sb := &msg.SessionBind{HostKey: pick.hostKey, Forwarded: a.forwarded}
+	if matched {
+		sb.Signature = pick.signature
+	}
+	return sb, matched && !a.forwarded
+}
+
+// isSSHClient reports whether name is the OpenSSH client.
+func isSSHClient(name string) bool {
+	name = strings.ToLower(name)
+	return name == "ssh" || name == "ssh.exe"
 }
 
 func (a *connAgent) Extension(extensionType string, contents []byte) ([]byte, error) {
@@ -207,7 +232,16 @@ func (a *connAgent) Extension(extensionType string, contents []byte) ([]byte, er
 		Signature []byte
 		Forward   bool
 	}
-	if err := ssh.Unmarshal(contents, &req); err != nil {
+	err := ssh.Unmarshal(contents, &req)
+	// Before any check: ssh carries on when a bind is refused, so a refused
+	// forwarding bind (say, an unknown host key type) must still count.
+	a.mu.Lock()
+	a.bindTried = true
+	if err != nil || req.Forward {
+		a.forwarded = true
+	}
+	a.mu.Unlock()
+	if err != nil {
 		return nil, fmt.Errorf("silo: session-bind: %w", err)
 	}
 	hk, err := ssh.ParsePublicKey(req.HostKey)
@@ -226,7 +260,7 @@ func (a *connAgent) Extension(extensionType string, contents []byte) ([]byte, er
 	if len(a.binds) >= maxBinds {
 		return nil, errors.New("silo: too many session binds")
 	}
-	a.binds = append(a.binds, bind{hostKey: req.HostKey, sessionID: req.SessionID, forwarded: req.Forward})
+	a.binds = append(a.binds, bind{hostKey: req.HostKey, sessionID: req.SessionID, signature: req.Signature})
 	a.s.log().Debug("session bound", "host_key", ssh.FingerprintSHA256(hk), "forwarded", req.Forward)
 	return nil, nil
 }

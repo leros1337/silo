@@ -51,6 +51,10 @@ type SignContext struct {
 	Desktop     string       `json:"desktop,omitempty"`
 	Process     *Process     `json:"process,omitempty"`
 	SessionBind *SessionBind `json:"session_bind,omitempty"`
+	// Local: the agent has positive evidence that the request comes from a
+	// process on this desktop, not through a forwarded agent connection
+	// (§4.1.2). Absent means unknown; phones never sign on their own then.
+	Local bool `json:"local,omitempty"`
 	// Action is the command this login runs (§4.1.1); set only by the agent's
 	// per-run socket, never by its normal one.
 	Action *Action `json:"action,omitempty"`
@@ -69,6 +73,10 @@ type Process struct {
 type SessionBind struct {
 	HostKey   proto.B64 `json:"host_key"`
 	Forwarded bool      `json:"forwarded"`
+	// Signature is the server's signature blob over the session id in `data`
+	// (§4.1.2), so the phone can check HostKey itself. Set only when the bind
+	// is for the session being signed.
+	Signature proto.B64 `json:"signature,omitempty"`
 }
 
 // Reply tells the phone how to answer.
@@ -109,6 +117,10 @@ type KeyInfo struct {
 	Name   string    `json:"name"`
 	Blob   proto.B64 `json:"blob"`
 	Policy string    `json:"policy"`
+	// Timed marks a "Face ID, then timed" key (§4.4). Its Policy is
+	// PolicyPresence, which is what the Secure Enclave enforces and what
+	// desktops that predate the flag understand.
+	Timed bool `json:"timed,omitempty"`
 	// Storage is StorageSecureEnclave (also when empty) or StorageSoftware (§8.2).
 	Storage string `json:"storage,omitempty"`
 }
@@ -184,6 +196,17 @@ func PolicyLabel(p string) string {
 		return "tap to approve"
 	}
 	return p
+}
+
+// TimedLabel describes a timed key (§4.4).
+const TimedLabel = "Face ID, then timed approval"
+
+// KeyPolicyLabel is PolicyLabel, or TimedLabel for a timed key.
+func KeyPolicyLabel(policy string, timed bool) string {
+	if timed && policy == PolicyPresence {
+		return TimedLabel
+	}
+	return PolicyLabel(policy)
 }
 
 // PairAck is the pair_ack payload (desktop -> phone, §5 step 6).
