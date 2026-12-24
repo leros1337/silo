@@ -80,9 +80,12 @@ private struct PushInfo: Sendable {
     var envelope: Envelope?
     var notice: FetchNotice?
     var claimNonce: String?
+    /// Already signed by the extension under this timed approval (§4.4.1).
+    var timedGrant: String?
 
     init(_ userInfo: [AnyHashable: Any]) {
         claimNonce = ClaimNonceInbox.nonce(from: userInfo)
+        timedGrant = userInfo[SiloNotification.timedGrantKey] as? String
         requestID = userInfo[SiloNotification.requestIDKey] as? String
         envelope = try? IncomingRequestProcessor.envelope(from: userInfo)
         notice = IncomingRequestProcessor.fetchNotice(from: userInfo)
@@ -105,6 +108,11 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
             if let nonce = info.claimNonce {
                 self.model.receivedClaimNonce(nonce)
                 complete([])
+                return
+            }
+            if info.timedGrant != nil {
+                self.model.refresh()
+                complete([.list])
                 return
             }
             await self.presentIfIdle(info)
@@ -134,8 +142,16 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
 
     @MainActor
     private func handle(action: String, info: PushInfo) async {
+        if let grant = info.timedGrant {
+            if action == SiloNotification.revokeAction { model.revokeTimedApproval(id: grant) }
+            model.refresh()
+            return
+        }
         guard let p = await model.ingest(requestID: info.requestID, envelope: info.envelope, notice: info.notice) else { return }
         switch action {
+        case SiloNotification.approveAction where policy(p) == .timed:
+            // The sheet shows how long the approval lasts and what it covers.
+            model.presentedRequest = p
         case SiloNotification.approveAction where !canApproveInBackground(p) && UIApplication.shared.applicationState != .active:
             // Only "Tap to approve" keys sign without the app UI (§4.4).
             model.presentedRequest = p
@@ -155,6 +171,11 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
 extension AppDelegate {
     @MainActor
     fileprivate func canApproveInBackground(_ p: PendingRequest) -> Bool {
-        model.keys.first { $0.blob == p.request.key.data }?.policy.allowsBackgroundApproval ?? false
+        policy(p)?.allowsBackgroundApproval ?? false
+    }
+
+    @MainActor
+    fileprivate func policy(_ p: PendingRequest) -> KeyPolicy? {
+        model.keys.first { $0.blob == p.request.key.data }?.policy
     }
 }

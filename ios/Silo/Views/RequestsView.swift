@@ -10,27 +10,32 @@ struct RequestsView: View {
         NavigationStack {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let now = Int64(ctx.date.timeIntervalSince1970)
-                List(model.pending.filter { !$0.isExpired(now: now) }) { p in
-                    let s = model.summary(for: p)
-                    Button { model.presentedRequest = p } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.title).font(.headline)
-                                Text(s.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                                HStack(spacing: 4) {
-                                    Text("\(s.desktopName) · key \(s.keyName ?? String(localized: "unknown"))")
-                                    if s.desktopIsNew { NewBadge() }
+                let grants = model.timedGrants.filter { $0.isActive(.system) }
+                List {
+                    ForEach(model.pending.filter { !$0.isExpired(now: now) }) { p in
+                        let s = model.summary(for: p)
+                        Button { model.presentedRequest = p } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(s.title).font(.headline)
+                                    Text(s.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                    HStack(spacing: 4) {
+                                        Text("\(s.desktopName) · key \(s.keyName ?? String(localized: "unknown"))")
+                                        if s.desktopIsNew { NewBadge() }
+                                    }
+                                    .font(.caption).foregroundStyle(.secondary)
                                 }
-                                .font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                ExpiryText(expires: p.request.expires, now: now)
                             }
-                            Spacer()
-                            ExpiryText(expires: p.request.expires, now: now)
                         }
+                        .tint(.primary)
                     }
-                    .tint(.primary)
+                    if !grants.isEmpty { TimedGrantsSection(grants: grants, now: now) }
+                    if !model.autoSignatures.isEmpty { AutoSignaturesSection(signatures: model.autoSignatures) }
                 }
                 .overlay {
-                    if model.pending.allSatisfy({ $0.isExpired(now: now) }) {
+                    if model.pending.allSatisfy({ $0.isExpired(now: now) }), grants.isEmpty, model.autoSignatures.isEmpty {
                         ContentUnavailableView("No pending requests", systemImage: "checkmark.seal",
                                                description: Text("Signature requests from your desktops appear here."))
                     }
@@ -42,6 +47,66 @@ struct RequestsView: View {
                 model.refresh()
                 await model.refreshConnection()
             }
+        }
+    }
+}
+
+/// Timed approvals in force: what each covers, time left, Revoke (§4.4.1).
+struct TimedGrantsSection: View {
+    @Environment(AppModel.self) private var model
+    let grants: [TimedGrant]
+    let now: Int64
+
+    var body: some View {
+        Section {
+            ForEach(grants) { g in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(g.scope.title).font(.headline)
+                        Spacer()
+                        ExpiryText(expires: g.expiresAt, now: now)
+                    }
+                    Text(g.scope.detail).font(.subheadline).foregroundStyle(.secondary)
+                    HStack {
+                        Text("\(g.desktopName) · key \(g.keyName)").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Revoke", role: .destructive) { model.revokeTimedApproval(id: g.id) }
+                            .buttonStyle(.borderless)
+                    }
+                }
+            }
+            if grants.count > 1 {
+                Button("Revoke all", role: .destructive) { model.revokeAllTimedApprovals() }
+            }
+        } header: {
+            Text("Timed approvals")
+        } footer: {
+            Text("Matching requests are signed without asking while this iPhone is unlocked.")
+        }
+    }
+}
+
+struct AutoSignaturesSection: View {
+    @Environment(AppModel.self) private var model
+    let signatures: [AutoSignature]
+
+    var body: some View {
+        Section {
+            ForEach(signatures.prefix(10)) { s in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(s.title).font(.subheadline)
+                        Spacer()
+                        Text(Date(timeIntervalSince1970: TimeInterval(s.at)), format: .dateTime.day().month().hour().minute())
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(s.detail).font(.caption).foregroundStyle(.secondary)
+                    Text("\(s.desktopName) · key \(s.keyName)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Button("Clear history") { model.clearAutoSignatures() }
+        } header: {
+            Text("Signed automatically")
         }
     }
 }
@@ -65,9 +130,12 @@ struct ApprovalSheet: View {
     @Environment(\.dismiss) private var dismiss
     let request: PendingRequest
     @State private var working = false
+    /// The user's choice here: 0 = once, else seconds; nil = the default from Settings.
+    @State private var timedChoice: Int64?
 
     var body: some View {
         let s = model.summary(for: request)
+        let timed = timedChoice ?? TimedApproval.preselected(default: Int64(model.timedDefaultSeconds), policy: s.keyPolicy, request: request.request)
         NavigationStack {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let now = Int64(ctx.date.timeIntervalSince1970)
@@ -101,6 +169,11 @@ struct ApprovalSheet: View {
                         } else {
                             Label("This key is not on this phone.", systemImage: "key.slash").foregroundStyle(.red)
                         }
+                    }
+
+                    if s.keyPolicy == .timed, !s.keyInvalidated {
+                        TimedSection(scope: TimedApproval.scope(of: request.request),
+                                     seconds: Binding(get: { timed }, set: { timedChoice = $0 }))
                     }
 
                     Section("Desktop") {
@@ -139,14 +212,14 @@ struct ApprovalSheet: View {
                         .buttonStyle(.bordered)
                         // Short, one-line labels keep the bar compact; the key's policy is
                         // shown in the Key section above and as the accessibility hint.
-                        Button { act { await model.approve(request) } } label: {
+                        Button { act { await model.approve(request, timed: timed > 0 ? timed : nil) } } label: {
                             Group {
                                 if s.keyInvalidated {
                                     // Sends the "key invalidated" error so the desktop fails fast.
                                     Label("Tell desktop", systemImage: "exclamationmark.bubble")
                                 } else {
                                     switch s.keyPolicy {
-                                    case .userPresence, .biometry: Label("Approve", systemImage: BiometryKind.current.symbol)
+                                    case .userPresence, .biometry, .timed: Label("Approve", systemImage: BiometryKind.current.symbol)
                                     default: Label("Approve", systemImage: "checkmark")
                                     }
                                 }
@@ -178,6 +251,38 @@ struct ApprovalSheet: View {
         Task {
             await work()
             working = false
+        }
+    }
+}
+
+/// Timed keys: approve once or for a while, and exactly what that would cover.
+struct TimedSection: View {
+    let scope: Result<TimedScope, TimedRefusal>
+    @Binding var seconds: Int64
+
+    var body: some View {
+        Section {
+            switch scope {
+            case let .success(scope):
+                Picker("Approve", selection: $seconds) {
+                    ForEach([0] + TimedApproval.durations, id: \.self) { Text(Strings.timedDuration($0)).tag($0) }
+                }
+                .accessibilityIdentifier("timed-picker")
+                if seconds > 0 {
+                    LabeledContent("Covers") {
+                        VStack(alignment: .trailing) {
+                            Text(scope.title)
+                            Text(scope.detail).font(.caption)
+                        }
+                    }
+                    Label(Strings.timedScopeNote, systemImage: "exclamationmark.shield")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+            case let .failure(reason):
+                Text(reason.message).font(.footnote).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Approval")
         }
     }
 }

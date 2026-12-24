@@ -28,6 +28,8 @@ enum Strings {
             String(localized: "policy.biometry.name", defaultValue: "\(BiometryKind.current.name) only, strict", comment: "Key policy name")
         case .presence:
             String(localized: "policy.presence.name", defaultValue: "Tap to approve", comment: "Key policy name")
+        case .timed:
+            String(localized: "policy.timed.name", defaultValue: "\(BiometryKind.current.name), then timed", comment: "Key policy name")
         }
     }
 
@@ -47,6 +49,34 @@ enum Strings {
         String(localized: "policy.presence.footer",
                defaultValue: "The phone must be unlocked and you tap Approve on the notification. No app launch or \(BiometryKind.current.name) per use.",
                comment: "Footer under the policy picker for Tap to approve")
+    }
+
+    static var timedFooter: String {
+        String(localized: "policy.timed.footer",
+               defaultValue: "Asks for \(BiometryKind.current.name) or the passcode. You can then let matching requests from the same computer be signed for up to an hour without asking again.",
+               comment: "Footer under the policy picker for timed keys")
+    }
+
+    static var timedWarning: String {
+        String(localized: "policy.timed.warning",
+               defaultValue: "Less secure than the \(BiometryKind.current.name) options. Only the Silo app asks for \(BiometryKind.current.name), the Secure Enclave doesn't require it. While a timed approval is active, any program on that computer, including malware, can use this key for the same purpose without asking you.",
+               comment: "Security warning for timed keys: creating, importing, key details")
+    }
+
+    static var timedScopeNote: String {
+        String(localized: "timed.scope.note",
+               defaultValue: "Until it ends, requests like this from this computer are signed without asking, while this iPhone is unlocked. Any program on that computer can use it. You can revoke it in Requests.",
+               comment: "Approval sheet, under the duration picker of a timed key")
+    }
+
+    static var timedDefaultFooter: String {
+        String(localized: "settings.timed_default.footer",
+               defaultValue: "What Silo suggests when you approve a request for a “\(BiometryKind.current.name), then timed” key. You still confirm each time with \(BiometryKind.current.name) or the passcode, and can pick another time there. Longer is less secure: until it ends, any program on that computer can use the key. Doesn't change approvals that are already active.",
+               comment: "Settings footer under the default time for timed keys")
+    }
+
+    static func timedDuration(_ seconds: Int64) -> String {
+        seconds == 0 ? String(localized: "Once") : Duration.seconds(seconds).formatted(.units(allowed: [.minutes], width: .wide))
     }
 
     static var backupTip: String {

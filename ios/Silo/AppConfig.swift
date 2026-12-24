@@ -31,6 +31,9 @@ enum AppConfig {
     /// SSH key handles: app's default (private) access group.
     static var sshKeyStorage: KeychainStorage { KeychainStorage(service: "silo.ssh-keys", accessGroup: nil) }
 
+    /// "Face ID, then timed" SSH keys: shared group, because the NSE signs with them (§4.4.1).
+    static var timedKeyStorage: KeychainStorage { KeychainStorage(service: KeychainStorage.timedKeysService, accessGroup: keychainGroup) }
+
     static var container: AppGroupContainer { .shared(groupID: appGroup) }
 
     /// Secure Enclave on device; software keys on the simulator (no SEP), with a visible banner.

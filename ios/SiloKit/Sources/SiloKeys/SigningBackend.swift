@@ -108,11 +108,13 @@ public struct SecureEnclaveSigningBackend: SigningKeyBackend {
     /// `biometry` → [.privateKeyUsage, .biometryCurrentSet] (Face ID / Touch ID with the
     /// currently enrolled set; re-enrolling invalidates the key, by design).
     /// `presence` → [.privateKeyUsage] (only "device unlocked" via the accessibility class).
+    /// `timed` → the same: the notification extension can't show Face ID, so the app
+    /// asks for it instead of the Secure Enclave (§4.4.1).
     static func flags(for policy: KeyPolicy) -> SecAccessControlCreateFlags {
         switch policy {
         case .userPresence: [.privateKeyUsage, .userPresence]
         case .biometry: [.privateKeyUsage, .biometryCurrentSet]
-        case .presence: [.privateKeyUsage]
+        case .presence, .timed: [.privateKeyUsage]
         }
     }
 

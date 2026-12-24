@@ -112,6 +112,8 @@ struct PolicyFlowTests {
         #expect(en("policy.user_presence.name") == "%@ or passcode", "biometry name filled in at runtime")
         #expect(en("policy.biometry.name") == "%@ only, strict")
         #expect(en("policy.presence.name") == "Tap to approve")
+        #expect(en("policy.timed.name") == "%@, then timed")
+        #expect(en("policy.timed.warning")?.hasPrefix("Less secure than") == true)
         #expect(en("keys.backup.tip")?.contains("can't be exported or recovered") == true)
         #expect(en("key.invalidated.message").map { String(format: $0, BiometryKind.current.name) } == RequestSummary.invalidatedKeyMessage)
     }

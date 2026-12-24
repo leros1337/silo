@@ -37,7 +37,7 @@ struct SendableNSError: Sendable {
 @Suite("Key policies (§4.4)")
 struct KeyPolicyTests {
     @Test func orderDefaultAndWireValues() {
-        #expect(KeyPolicy.allCases == [.userPresence, .biometry, .presence])
+        #expect(KeyPolicy.allCases == [.userPresence, .biometry, .presence, .timed])
         #expect(KeyPolicy.default == .userPresence)
         #expect(KeyPolicy.userPresence.rawValue == "user_presence")
         #expect(KeyPolicy.biometry.rawValue == "biometry" && KeyPolicy.presence.rawValue == "presence")

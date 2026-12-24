@@ -80,6 +80,7 @@ struct PolicyLabel: View {
         case .userPresence: BiometryKind.current.symbol
         case .biometry: "lock.shield"
         case .presence: "hand.tap"
+        case .timed: "timer"
         }
     }
 }
@@ -121,6 +122,16 @@ struct InlineWarning: View {
         .font(.footnote)
         .foregroundStyle(.secondary)
         .accessibilityIdentifier(identifier)
+    }
+}
+
+/// Required wherever a timed key is created, imported or shown (§4.4.1).
+struct TimedKeyWarning: View {
+    var body: some View {
+        Label(Strings.timedWarning, systemImage: "exclamationmark.shield")
+            .font(.footnote)
+            .foregroundStyle(.orange)
+            .accessibilityIdentifier("timed-warning")
     }
 }
 
@@ -180,6 +191,9 @@ struct CreateKeyView: View {
                     case .biometry: InlineWarning(text: Strings.strictWarning, identifier: "strict-warning")
                     case .userPresence: Text(Strings.userPresenceFooter).font(.footnote).foregroundStyle(.secondary)
                     case .presence: Text(Strings.presenceFooter).font(.footnote).foregroundStyle(.secondary)
+                    case .timed:
+                        Text(Strings.timedFooter).font(.footnote).foregroundStyle(.secondary)
+                        TimedKeyWarning()
                     }
                 } header: {
                     Text("Approval")
@@ -251,6 +265,9 @@ struct KeyDetailView: View {
             }
             if key.algorithm == .mldsa87 {
                 Section { InlineWarning(text: Strings.mldsaShortWarning, identifier: "mldsa-warning") }
+            }
+            if key.policy == .timed {
+                Section { TimedKeyWarning() }
             }
             if key.isSoftware {
                 Section {

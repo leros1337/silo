@@ -80,6 +80,7 @@ struct ImportKeyView: View {
                             ForEach(KeyPolicy.allCases) { p in Text(Strings.policyName(p)).tag(p) }
                         }
                         if policy == .biometry { InlineWarning(text: Strings.strictWarning, identifier: "strict-warning") }
+                        if policy == .timed { TimedKeyWarning() }
                     }
                 }
                 if let error { Text(error).foregroundStyle(.red) }

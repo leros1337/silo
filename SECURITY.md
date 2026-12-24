@@ -29,5 +29,10 @@ messages, link users to the servers they sign in to, or wake a phone without a
 valid grant is a vulnerability. So is anything that gets a signature without
 the user's approval on the phone, or leaks private key material.
 
+A timed approval (PROTOCOL.md §4.4.1) is such an approval, for what it shows and
+until it ends. Programs on the approved desktop can use it within that scope;
+that is a documented limit. A signature outside its desktop, key, scope or time,
+or for any other kind of key, is a vulnerability.
+
 Test keys and vectors in `proto/vectors/` are intentionally public and are not
 secrets.

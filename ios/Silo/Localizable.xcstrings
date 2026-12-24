@@ -169,6 +169,42 @@
         }
       }
     },
+    "policy.timed.footer" : {
+      "comment" : "Footer under the policy picker for timed keys",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asks for %@ or the passcode. You can then let matching requests from the same computer be signed for up to an hour without asking again."
+          }
+        }
+      }
+    },
+    "policy.timed.name" : {
+      "comment" : "Key policy name",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, then timed"
+          }
+        }
+      }
+    },
+    "policy.timed.warning" : {
+      "comment" : "Security warning for timed keys: creating, importing, key details",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Less secure than the %1$@ options. Only the Silo app asks for %2$@, the Secure Enclave doesn't require it. While a timed approval is active, any program on that computer, including malware, can use this key for the same purpose without asking you."
+          }
+        }
+      }
+    },
     "policy.user_presence.footer" : {
       "comment" : "Footer under the policy picker for Face ID or passcode",
       "extractionState" : "manual",
@@ -189,6 +225,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ or passcode"
+          }
+        }
+      }
+    },
+    "settings.timed_default.footer" : {
+      "comment" : "Settings footer under the default time for timed keys",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What Silo suggests when you approve a request for a “%1$@, then timed” key. You still confirm each time with %2$@ or the passcode, and can pick another time there. Longer is less secure: until it ends, any program on that computer can use the key. Doesn't change approvals that are already active."
           }
         }
       }
@@ -225,6 +273,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Software"
+          }
+        }
+      }
+    },
+    "timed.scope.note" : {
+      "comment" : "Approval sheet, under the duration picker of a timed key",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Until it ends, requests like this from this computer are signed without asking, while this iPhone is unlocked. Any program on that computer can use it. You can revoke it in Requests."
           }
         }
       }

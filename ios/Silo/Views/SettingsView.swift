@@ -24,6 +24,17 @@ struct SettingsView: View {
                     Text("For \(BiometryKind.current.name) keys: after one successful \(BiometryKind.current.name), approve further requests without scanning again for this long, while the app stays running.")
                 }
 
+                Section {
+                    Picker("Approve for", selection: $model.timedDefaultSeconds) {
+                        ForEach([0] + TimedApproval.durations, id: \.self) { Text(Strings.timedDuration($0)).tag(Int($0)) }
+                    }
+                    .accessibilityIdentifier("timed-default")
+                } header: {
+                    Text("Timed keys")
+                } footer: {
+                    Text(Strings.timedDefaultFooter)
+                }
+
                 Section("This iPhone") {
                     TextField("Name shown on desktops", text: $model.phoneName)
                     LabeledContent("Fingerprint") { Text(model.phoneFingerprint).font(.callout.monospaced()).textSelection(.enabled) }
