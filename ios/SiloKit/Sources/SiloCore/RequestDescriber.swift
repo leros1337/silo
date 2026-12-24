@@ -7,6 +7,8 @@ import SiloSSH
 /// from the phone's own parse of `data` (§7); `reported*` fields are the
 /// desktop's advisory context and must be labelled as such.
 public struct RequestSummary: Hashable, Sendable {
+    /// Colour in the app; from the phone's own parse, like `title`.
+    public var kind: RequestKind = .unknown
     public var title: String
     public var detail: String
     public var warning: String?
@@ -21,8 +23,11 @@ public struct RequestSummary: Hashable, Sendable {
     public var keyAlgorithm: SSHKeyAlgorithm?
     public var hostName: String?
     public var hostFingerprint: String?
-    /// The name stored at pairing (§4.1): the primary label, never `ctx.desktop`.
+    /// The user's name for the desktop, else the one stored at pairing (§4.1):
+    /// the primary label, never `ctx.desktop`.
     public var desktopName: String
+    /// The name stored at pairing, when the user has renamed the desktop.
+    public var desktopOriginalName: String?
     /// Fingerprint of the sending desktop's signing key (§5).
     public var desktopFingerprint: String?
     /// `ctx.desktop` when it differs from the stored name (warning line only).
@@ -93,20 +98,22 @@ public enum RequestDescriber {
         var s = RequestSummary(
             title: "", detail: "", warning: nil, keyName: key?.name, keyPolicy: key?.policy,
             keyAlgorithm: SSHKeyAlgorithm(blob: req.key.data),
-            hostName: nil, hostFingerprint: nil, desktopName: desktop?.name ?? p.desktopName,
+            hostName: nil, hostFingerprint: nil, desktopName: desktop?.displayName ?? p.desktopName,
             desktopFingerprint: desktop?.fingerprint, reportedNameMismatch: nil, desktopIsNew: desktop?.isNew(now: now) ?? false,
             reportedProcess: chain.isEmpty ? nil : chain.joined(separator: " ← "),
             reportedProcessPath: ctx?.process?.path, forwarded: ctx?.sessionBind?.forwarded ?? false,
             expires: req.expires)
 
+        if let d = desktop, d.customName != nil { s.desktopOriginalName = d.name }
         s.keyInvalidated = key?.isInvalidated ?? false
-        if let reported = ctx?.desktop?.trimmingCharacters(in: .whitespacesAndNewlines), !reported.isEmpty, reported != s.desktopName {
+        if let reported = ctx?.desktop?.trimmingCharacters(in: .whitespacesAndNewlines), !reported.isEmpty, reported != (desktop?.name ?? p.desktopName) {
             s.reportedNameMismatch = reported
         }
         s.keyStorage = key?.keyStorage
 
         switch DataClassifier.classify(req.data.data) {
         case let .sshsig(sig):
+            s.kind = sig.namespace == "git" ? .gitSigning : .fileSignature
             if sig.namespace == "git" {
                 s.title = String(localized: "Git signing")
                 s.detail = String(localized: "Git commit/tag signature (\(sig.hashAlgorithm))")
@@ -130,6 +137,7 @@ public enum RequestDescriber {
             } else {
                 s.detail = String(localized: "as \(ua.user) (host not identified)")
             }
+            s.kind = .login(user: ua.user, hostName: s.hostName)
             var warnings: [String] = []
             if let a = ctx?.action {
                 if ActionText.wellFormed(a), a.user == ua.user, let fp = s.hostFingerprint, fp == a.hostKey {
@@ -160,6 +168,7 @@ public enum RequestDescriber {
             if let extra { s.warning = [s.warning, extra].compactMap { $0 }.joined(separator: " ") }
         }
         if let a = s.action {
+            s.kind = .command
             s.title = String(localized: "Run \(a.name)")
             if a.via == "git", let dir = a.dir {
                 s.detail = String(localized: "\(a.command) in \(ActionText.visible(dir)), via \(a.user)@\(a.host)")

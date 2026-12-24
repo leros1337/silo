@@ -77,16 +77,16 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
                 Task { await self.signOrAsk(pending, identity: identity, container: container) }
             case let .pairing(d, status):
                 // §5 step 6: the computer's decision (already applied to the stored desktop).
-                finishPairing(name: d.name, paired: status == .paired)
+                finishPairing(name: d.displayName, paired: status == .paired)
             case let .revoked(d):
                 // §4.5: removed; the relay grant revocation is queued for the app.
-                finishText(UnpairText.unpairedByDesktop(d.name))
+                finishText(UnpairText.unpairedByDesktop(d.displayName))
             case let .relayChanged(d, _):
                 // §4.6: record updated; registration, grant and phone_update need the app.
-                finishText(RelayChangeText.notificationBody(d.name), title: RelayChangeText.notificationTitle(d.name))
+                finishText(RelayChangeText.notificationBody(d.displayName), title: RelayChangeText.notificationTitle(d.displayName))
             case let .relayUpdateHeld(d):
                 // §6.8: kept until the pairing is confirmed; then the app does the relay work.
-                finishText(RelayChangeText.heldNotificationBody(d.name))
+                finishText(RelayChangeText.heldNotificationBody(d.displayName))
             }
         } catch {
             log.notice("request not shown: \(String(describing: error), privacy: .public)")

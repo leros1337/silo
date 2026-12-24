@@ -17,7 +17,7 @@ struct RequestsView: View {
                         Button { model.presentedRequest = p } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(s.title).font(.headline)
+                                    RequestHeading(title: s.title, kind: s.kind)
                                     Text(s.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                                     HStack(spacing: 4) {
                                         Text("\(s.desktopName) · key \(s.keyName ?? String(localized: "unknown"))")
@@ -62,7 +62,7 @@ struct TimedGrantsSection: View {
             ForEach(grants) { g in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Text(g.scope.title).font(.headline)
+                        RequestHeading(title: g.scope.title, kind: g.scope.kind)
                         Spacer()
                         ExpiryText(expires: g.expiresAt, now: now)
                     }
@@ -95,7 +95,7 @@ struct AutoSignaturesSection: View {
             ForEach(signatures.prefix(10)) { s in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Text(s.title).font(.subheadline)
+                        RequestHeading(title: s.title, kind: s.kind, font: .subheadline, badgeFont: .caption)
                         Spacer()
                         Text(Date(timeIntervalSince1970: TimeInterval(s.at)), format: .dateTime.day().month().hour().minute())
                             .font(.caption).foregroundStyle(.secondary)
@@ -144,7 +144,11 @@ struct ApprovalSheet: View {
                     if let a = s.action { ActionSection(action: a, title: s.title) }
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
-                            if s.action == nil { Text(s.title).font(.title2.bold()) } else { Text("SSH login").font(.headline) }
+                            if s.action == nil {
+                                RequestHeading(title: s.title, kind: s.kind, font: .title2.bold(), badgeFont: .title3)
+                            } else {
+                                Text("SSH login").font(.headline)
+                            }
                             Text(s.detail).font(.body)
                             if let fp = s.hostFingerprint, s.hostName == nil {
                                 Text(fp).font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -177,11 +181,12 @@ struct ApprovalSheet: View {
                     }
 
                     Section("Desktop") {
-                        // §4.1: the name stored at pairing + fingerprint; ctx.desktop is never the label.
+                        // §4.1: the user's name or the one stored at pairing, + fingerprint; ctx.desktop is never the label.
                         HStack {
                             Text(s.desktopName).font(.headline)
                             if s.desktopIsNew { NewBadge() }
                         }
+                        if let original = s.desktopOriginalName { Text("Paired as “\(original)”").font(.subheadline).foregroundStyle(.secondary) }
                         if let fp = s.desktopFingerprint { Text(fp).font(.caption.monospaced()).foregroundStyle(.secondary) }
                         if let reported = s.reportedNameMismatch {
                             Label(RequestSummary.reportsItselfAs(reported), systemImage: "exclamationmark.triangle")
@@ -308,7 +313,7 @@ struct ActionSection: View {
     var body: some View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(.title2.bold())
+                RequestHeading(title: title, kind: .command, font: .title2.bold())
                 Text(action.command)
                     .font(.callout.monospaced())
                     .textSelection(.enabled)

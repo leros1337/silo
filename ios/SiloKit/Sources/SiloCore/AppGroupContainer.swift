@@ -143,7 +143,11 @@ extension AppGroupContainer {
     public static let unconfirmedLifetime: TimeInterval = 600
 
     public func saveDesktop(_ d: DesktopRecord) throws {
-        var all = desktops.load().filter { $0.id != d.id }
+        var all = desktops.load()
+        // The id is derived from the computer's keys, so the user's name for it still applies.
+        var d = d
+        d.customName = all.first { $0.id == d.id }?.customName
+        all.removeAll { $0.id == d.id }
         all.append(d)
         try desktops.save(all)
         // A fresh pairing supersedes a pending pair_revoke to the same desktop,
@@ -158,7 +162,23 @@ extension AppGroupContainer {
     public func replaceDesktop(_ d: DesktopRecord) throws {
         var all = desktops.load()
         guard let i = all.firstIndex(where: { $0.id == d.id }) else { return }
+        // `d` may have been read before the user renamed it.
+        let customName = all[i].customName
         all[i] = d
+        all[i].customName = customName
+        try desktops.save(all)
+    }
+
+    public static let desktopNameLimit = 40
+
+    /// The user's own name for a desktop, on this phone only. Empty, or the
+    /// computer's own name, removes it.
+    public func renameDesktop(id: String, to name: String) throws {
+        var all = desktops.load()
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return }
+        let line = name.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let short = String(line.prefix(Self.desktopNameLimit)).trimmingCharacters(in: .whitespaces)
+        all[i].customName = short.isEmpty || short == all[i].name ? nil : short
         try desktops.save(all)
     }
 

@@ -10,6 +10,8 @@ struct DesktopDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let desktopID: String
     @State private var confirmUnpair = false
+    @State private var name = ""
+    @FocusState private var editingName: Bool
 
     private var desktop: DesktopRecord? { model.desktops.first { $0.id == desktopID } }
 
@@ -21,17 +23,37 @@ struct DesktopDetailView: View {
         }
     }
 
+    private func saveName(_ d: DesktopRecord) {
+        name = model.renameDesktop(d, to: name)
+    }
+
     private func content(_ d: DesktopRecord) -> some View {
         let relays = d.relays
         let missingInfo = relays.contains { model.relayInfo(relay: $0) == nil }
         return List {
-            Section("Desktop") {
-                LabeledContent("Name", value: d.name)
+            Section {
+                LabeledContent("Name") {
+                    HStack(spacing: 6) {
+                        TextField(d.name, text: $name)
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.done)
+                            .autocorrectionDisabled()
+                            .focused($editingName)
+                            .onSubmit { saveName(d) }
+                            .accessibilityIdentifier("desktop-name")
+                        Button { editingName = true } label: { Image(systemName: "pencil") }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Rename")
+                    }
+                }
+                if d.customName != nil { LabeledContent("Paired as", value: d.name) }
                 if let os = d.os { LabeledContent("OS", value: os) }
                 LabeledContent("Fingerprint") { Text(d.fingerprint).font(.callout.monospaced()).textSelection(.enabled) }
                 LabeledContent("Paired", value: d.pairedAt.formatted(date: .abbreviated, time: .shortened))
                 if !d.isConfirmed { Text("Waiting for confirmation on the computer.").font(.footnote).foregroundStyle(.orange) }
                 LabeledContent("ID") { Text(d.id).font(.caption.monospaced()).textSelection(.enabled) }
+            } header: {
+                InfoHeader("Desktop", info: Text("You can give this computer your own name. It's shown only on this iPhone; the computer keeps its name. Clear the field to go back to the original."))
             }
             if d.isConfirmed {
                 Section {
@@ -81,13 +103,16 @@ struct DesktopDetailView: View {
                 Button("Unpair", role: .destructive) { confirmUnpair = true }
             }
         }
-        .navigationTitle(d.name)
+        .navigationTitle(d.displayName)
+        .onAppear { name = d.displayName }
+        .onChange(of: editingName) { _, editing in if !editing { saveName(d) } }
+        .onDisappear { if editingName { saveName(d) } }
         .refreshable {
             await model.refreshRelayInfo(for: d)
             await model.refreshConnection()
         }
         .task(id: relays) { if missingInfo { await model.refreshRelayInfo(for: d) } }
-        .confirmationDialog("Unpair \(d.name)?", isPresented: $confirmUnpair, titleVisibility: .visible) {
+        .confirmationDialog("Unpair \(d.displayName)?", isPresented: $confirmUnpair, titleVisibility: .visible) {
             Button("Unpair", role: .destructive) { model.unpair(d); dismiss() }
         } message: {
             Text("This phone forgets the desktop, revokes its push grant at its relays and tells the computer to remove this phone too.")

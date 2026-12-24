@@ -18,7 +18,7 @@ struct DesktopsView: View {
                     NavigationLink(value: d.id) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text(d.name).font(.headline)
+                            Text(d.displayName).font(.headline)
                             if !d.isConfirmed {
                                 Text("Unconfirmed").font(.caption2).foregroundStyle(.orange)
                             } else if d.isNew() {
@@ -69,7 +69,7 @@ struct DesktopsView: View {
                 }
             }
             .sheet(isPresented: $scanning) { ScanPairingView() }
-            .confirmationDialog("Unpair \(unpairing?.name ?? "")?", isPresented: .constant(unpairing != nil), titleVisibility: .visible,
+            .confirmationDialog("Unpair \(unpairing?.displayName ?? "")?", isPresented: .constant(unpairing != nil), titleVisibility: .visible,
                                 presenting: unpairing) { d in
                 Button("Unpair", role: .destructive) { model.unpair(d); unpairing = nil }
                 Button("Cancel", role: .cancel) { unpairing = nil }
