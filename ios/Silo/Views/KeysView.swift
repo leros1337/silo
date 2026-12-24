@@ -85,6 +85,17 @@ struct PolicyLabel: View {
     }
 }
 
+/// Icon and title side by side. The default style inside a `LabeledContent` list row
+/// makes the row several times too tall and indents its separator to the title.
+struct InlineLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}
+
 struct AlgorithmBadge: View {
     let algorithm: SSHKeyAlgorithm
     var body: some View {
@@ -297,7 +308,7 @@ struct KeyDetailView: View {
             }
             Section("Details") {
                 LabeledContent("Algorithm", value: key.algorithm.displayName)
-                LabeledContent("Approval") { PolicyLabel(policy: key.policy) }
+                LabeledContent("Approval") { PolicyLabel(policy: key.policy).labelStyle(InlineLabelStyle()) }
                 LabeledContent("Created", value: key.created.formatted(date: .abbreviated, time: .shortened))
                 LabeledContent("Storage") { StorageBadge(storage: key.storage) }
                 if !key.isSoftware {
