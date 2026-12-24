@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SiloKeys
 import SiloProtocol
 
 /// Files shared between the app and the Notification Service Extension, in the
@@ -26,6 +27,14 @@ public struct AppGroupContainer: Sendable {
     public var keyIndex: JSONFileStore<[KeyIndexEntry]> { .init(url: root.appendingPathComponent("keys.json")) }
     public var pending: PendingRequestStore { .init(directory: root.appendingPathComponent("requests", isDirectory: true)) }
     public var replayCache: ReplayCache { ReplayCache(fileURL: root.appendingPathComponent("replay.json")) }
+
+    /// Brings the key list for notifications in step with the keychain. Keys
+    /// outlive a deleted app but this file doesn't, so after a reinstall it is
+    /// written again from the keys still there.
+    public func updateKeyIndex(_ keys: [SSHKey]) {
+        let entries = keys.map(KeyIndexEntry.init)
+        if entries != keyIndex.load() { try? keyIndex.save(entries) }
+    }
 }
 
 public struct JSONFileStore<Value: Codable & Sendable>: Sendable {
