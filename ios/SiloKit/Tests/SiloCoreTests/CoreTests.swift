@@ -182,7 +182,7 @@ struct DescriberTests {
             .replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") + "=")!
         let k = Data([1])
         let s = RequestDescriber.describe(pending(data: userauthData(user: "u", key: k, hostKey: hk), key: k), keys: [],
-                                          knownHosts: ["SHA256:qUSxPldadgdLEgPUF7mQ4Ue44ovhvbR30M/67dOb0Wc": "example.org"])
+                                          hosts: HostNames([NamedHost(id: "x", name: "example.org", fingerprints: ["SHA256:qUSxPldadgdLEgPUF7mQ4Ue44ovhvbR30M/67dOb0Wc"])]))
         #expect(s.detail == "as u to example.org")
     }
 }

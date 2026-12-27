@@ -22,23 +22,24 @@ public enum TimedScope: Codable, Hashable, Sendable {
         }
     }
 
-    public var detail: String {
+    public func detail(_ hosts: HostNames = HostNames()) -> String {
         switch self {
         case .gitSigning: String(localized: "Any Git commit or tag")
         case let .login(user, hostKey):
-            String(localized: "as \(ActionText.visible(user)) to \(KnownHosts.name(forFingerprint: hostKey) ?? hostKey)")
+            String(localized: "as \(ActionText.visible(user)) to \(hosts.name(for: hostKey) ?? hostKey)")
         }
     }
 }
 
 /// Why a request always needs its own approval.
 public enum TimedRefusal: Error, Equatable, Sendable, CaseIterable {
-    case unsupportedData, action, forwarded, originUnknown, hostNotVerified
+    case unsupportedData, action, serverApproval, forwarded, originUnknown, hostNotVerified
 
     public var message: String {
         switch self {
         case .unsupportedData: String(localized: "Only Git signatures and SSH logins can be approved for a time.")
         case .action: String(localized: "Actions are always approved one at a time.")
+        case .serverApproval: String(localized: "Sudo and other requests from a server are always approved one at a time.")
         case .forwarded: String(localized: "Requests from a forwarded agent are always approved one at a time.")
         case .originUnknown:
             String(localized: "The desktop didn't confirm that this request comes from the computer itself, so it can only be approved once. Updating silo-agent may help.")
@@ -48,13 +49,29 @@ public enum TimedRefusal: Error, Equatable, Sendable, CaseIterable {
 }
 
 public enum TimedApproval {
-    /// Choices in the approval sheet, in seconds.
-    public static let durations: [Int64] = [300, 900, 3600]
+    /// Every time Silo can offer, in seconds. The user picks which ones the
+    /// approval sheet shows.
+    public static let durations: [Int64] = [60, 300, 900, 3600, 14_400]
+    /// Shown until the user changes it: 4 hours only on request.
+    public static let standardChoices: [Int64] = [60, 300, 900, 3600]
+
+    /// The user's stored choices: known values only, shortest first, never none.
+    public static func choices(_ stored: [Int64]?) -> [Int64] {
+        let valid = durations.filter { stored?.contains($0) ?? false }
+        return valid.isEmpty ? standardChoices : valid
+    }
+
+    /// `choices` with one time shown or hidden; the last one stays.
+    public static func choices(_ current: [Int64], _ seconds: Int64, shown: Bool) -> [Int64] {
+        let next = durations.filter { $0 == seconds ? shown : current.contains($0) }
+        return next.isEmpty ? current : next
+    }
 
     /// What the approval sheet preselects (0 = once): the user's default from
     /// Settings, but only for a timed key and a request that can be covered.
-    public static func preselected(default seconds: Int64, policy: KeyPolicy?, request: SignRequest) -> Int64 {
-        guard policy == .timed, durations.contains(seconds), case .success = scope(of: request) else { return 0 }
+    public static func preselected(default seconds: Int64, choices: [Int64] = durations, policy: KeyPolicy?,
+                                   request: SignRequest) -> Int64 {
+        guard policy == .timed, choices.contains(seconds), durations.contains(seconds), case .success = scope(of: request) else { return 0 }
         return seconds
     }
 
@@ -64,6 +81,7 @@ public enum TimedApproval {
         if ctx?.action != nil || ctx?.actionUnreadable == true { return .failure(.action) }
         let data = DataClassifier.classify(req.data.data)
         if data == .unknown { return .failure(.unsupportedData) }
+        if case .pam = data { return .failure(.serverApproval) }
         if ctx?.sessionBind?.forwarded == true { return .failure(.forwarded) }
         guard ctx?.local == true else { return .failure(.originUnknown) }
         switch data {
@@ -75,7 +93,7 @@ public enum TimedApproval {
             guard ua.service == "ssh-connection", ua.key == req.key.data else { return .failure(.unsupportedData) }
             guard let host = verifiedHostKey(ua, ctx?.sessionBind) else { return .failure(.hostNotVerified) }
             return .success(.login(user: ua.user, hostKey: SSHFingerprint.sha256(host)))
-        case .unknown:
+        case .pam, .unknown:
             return .failure(.unsupportedData)
         }
     }
@@ -251,7 +269,7 @@ public struct TimedSigner: Sendable {
         else { return nil }
         // Recorded first: no automatic signature leaves the phone without a trace.
         let name = UUID().uuidString
-        let entry = AutoSignature(id: name, at: clock.now(), title: g.scope.title, detail: g.scope.detail,
+        let entry = AutoSignature(id: name, at: clock.now(), title: g.scope.title, detail: g.scope.detail(container.hostNames()),
                                   desktopName: g.desktopName, keyName: g.keyName, kind: g.scope.kind)
         guard (try? container.record(entry, name: name)) != nil else { return nil }
         do {
@@ -273,8 +291,8 @@ extension NotificationText {
         [String(localized: "Signed automatically"), g.desktopName].joined(separator: " · ")
     }
 
-    public static func autoBody(_ g: TimedGrant) -> String {
+    public static func autoBody(_ g: TimedGrant, hosts: HostNames = HostNames()) -> String {
         let until = Date(timeIntervalSince1970: TimeInterval(g.expiresAt)).formatted(date: .omitted, time: .shortened)
-        return "\(g.scope.title): \(g.scope.detail)\n" + String(localized: "Key \(g.keyName), approved until \(until)")
+        return "\(g.scope.title): \(g.scope.detail(hosts))\n" + String(localized: "Key \(g.keyName), approved until \(until)")
     }
 }

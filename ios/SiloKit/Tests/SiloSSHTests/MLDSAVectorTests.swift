@@ -40,6 +40,8 @@ struct MLDSAVectorTests {
                 #expect(expected["kind"] as? String == "userauth", "\(name)")
                 #expect(ua.user == expected["user"] as? String && ua.key == b64u(expected["key"] as! String), "\(name)")
                 #expect(ua.algorithm == "ssh-mldsa-87", "\(name)")
+            case .pam:
+                #expect(expected["kind"] as? String == "pam", "\(name)")
             case .unknown:
                 #expect(expected["kind"] as? String == "unknown", "\(name)")
             }

@@ -166,7 +166,7 @@ struct TimedApprovalTests {
 
     @Test func onlyOfferedDurations() throws {
         let p = try store(git())
-        for s in [0, -1, 86_400] as [Int64] {
+        for s in [0, -1, 120, 14_401, 86_400] as [Int64] {
             #expect(throws: TimedRefusal.self) { try f.container.startTimedApproval(for: p, key: key, seconds: s, clock: clock) }
         }
     }
@@ -180,6 +180,18 @@ struct TimedApprovalTests {
         #expect(pre(0) == 0 && pre(86_400) == 0 && pre(-1) == 0, "not set, or not a value we offer")
         #expect(pre(900, .userPresence) == 0 && pre(900, .presence) == 0 && pre(900, nil) == 0)
         #expect(pre(900, .timed, login(forwarded: true)) == 0 && pre(900, .timed, git(ctx: nil)) == 0)
+    }
+
+    @Test func theUserChoosesTheTimes() throws {
+        #expect(TimedApproval.choices(nil) == [60, 300, 900, 3600], "4 hours only on request")
+        #expect(TimedApproval.choices([]) == TimedApproval.standardChoices)
+        #expect(TimedApproval.choices([14_400, 60, 77]) == [60, 14_400])
+        #expect(TimedApproval.choices([300], 14_400, shown: true) == [300, 14_400])
+        #expect(TimedApproval.choices([300, 900], 300, shown: false) == [900])
+        #expect(TimedApproval.choices([300], 300, shown: false) == [300], "one always stays")
+        #expect(TimedApproval.preselected(default: 900, choices: [300], policy: .timed, request: git()) == 0, "a hidden time is never preselected")
+        let g = try f.container.startTimedApproval(for: store(git()), key: key, seconds: 14_400, clock: clock)
+        #expect(g.expiresAt == f.now + 14_400)
     }
 
     @Test func clockChangesAndRestartsDontExtendIt() throws {

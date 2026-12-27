@@ -24,11 +24,22 @@ struct SettingsView: View {
 
                 Section {
                     Picker("Approve for", selection: $model.timedDefaultSeconds) {
-                        ForEach([0] + TimedApproval.durations, id: \.self) { Text(Strings.timedDuration($0)).tag(Int($0)) }
+                        ForEach([0] + model.timedChoices, id: \.self) { Text(Strings.timedDuration($0)).tag(Int($0)) }
                     }
                     .accessibilityIdentifier("timed-default")
+                    NavigationLink { TimedChoicesView() } label: {
+                        LabeledContent("Times to choose from", value: "\(model.timedChoices.count)")
+                    }
+                    .accessibilityIdentifier("timed-choices")
                 } header: {
                     InfoHeader("Timed keys", info: Text(Strings.timedDefaultFooter))
+                }
+
+                Section {
+                    NavigationLink { NamedHostsView() } label: {
+                        LabeledContent("Named servers", value: "\(model.hosts.named.count)")
+                    }
+                    .accessibilityIdentifier("named-servers")
                 }
 
                 Section {
@@ -101,6 +112,27 @@ struct SettingsView: View {
 
     private var forgetDialogShown: Binding<Bool> {
         Binding(get: { relayToForget != nil }, set: { if !$0 { relayToForget = nil } })
+    }
+}
+
+/// Which times the approval sheet offers for timed keys.
+private struct TimedChoicesView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(TimedApproval.durations, id: \.self) { s in
+                    let shown = model.timedChoices.contains(s)
+                    Toggle(Strings.timedDuration(s), isOn: Binding(get: { shown }, set: { model.setTimedChoice(s, shown: $0) }))
+                        .disabled(shown && model.timedChoices.count == 1)
+                }
+            } footer: {
+                Text(Strings.timedChoicesFooter)
+            }
+        }
+        .navigationTitle("Times")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

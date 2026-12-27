@@ -109,7 +109,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             finish(ask)
             return
         }
-        finishAutoSigned(grant)
+        finishAutoSigned(grant, hosts: container.hostNames())
     }
 
     /// Only `timed` keys: the others aren't in a group this extension can read.
@@ -130,7 +130,8 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
 
     private static func describe(_ p: PendingRequest, container: AppGroupContainer) -> Described {
         let desktop = container.desktops.load().first { $0.id == p.desktopID }
-        return Described(summary: RequestDescriber.describe(p, keys: container.keyIndex.load(), desktop: desktop), requestID: p.id)
+        return Described(summary: RequestDescriber.describe(p, keys: container.keyIndex.load(), desktop: desktop,
+                                                           hosts: container.hostNames()), requestID: p.id)
     }
 
     private func finishPairing(name: String, paired: Bool) {
@@ -138,14 +139,14 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     }
 
     /// A quiet record of the signature, with "Revoke".
-    private func finishAutoSigned(_ g: TimedGrant) {
+    private func finishAutoSigned(_ g: TimedGrant, hosts: HostNames) {
         let (handler, content): (((UNNotificationContent) -> Void)?, UNMutableNotificationContent?) = lock.withLock {
             defer { contentHandler = nil; self.content = nil }
             return (contentHandler, self.content)
         }
         guard let handler, let content else { return }
         content.title = NotificationText.autoTitle(g)
-        content.body = NotificationText.autoBody(g)
+        content.body = NotificationText.autoBody(g, hosts: hosts)
         content.sound = nil
         content.interruptionLevel = .passive
         content.categoryIdentifier = SiloNotification.categoryAutoSigned

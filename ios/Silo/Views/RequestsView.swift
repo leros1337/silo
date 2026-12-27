@@ -66,7 +66,7 @@ struct TimedGrantsSection: View {
                         Spacer()
                         ExpiryText(expires: g.expiresAt, now: now)
                     }
-                    Text(g.scope.detail).font(.subheadline).foregroundStyle(.secondary)
+                    Text(g.scope.detail(model.hosts)).font(.subheadline).foregroundStyle(.secondary)
                     HStack {
                         Text("\(g.desktopName) · key \(g.keyName)").font(.caption).foregroundStyle(.secondary)
                         Spacer()
@@ -132,32 +132,45 @@ struct ApprovalSheet: View {
     @State private var working = false
     /// The user's choice here: 0 = once, else seconds; nil = the default from Settings.
     @State private var timedChoice: Int64?
+    @State private var naming = false
 
     var body: some View {
         let s = model.summary(for: request)
-        let timed = timedChoice ?? TimedApproval.preselected(default: Int64(model.timedDefaultSeconds), policy: s.keyPolicy, request: request.request)
+        let timed = timedChoice ?? TimedApproval.preselected(
+            default: Int64(model.timedDefaultSeconds), choices: model.timedChoices, policy: s.keyPolicy, request: request.request)
+        let scope = s.keyPolicy == .timed && !s.keyInvalidated ? TimedApproval.scope(of: request.request) : nil
         NavigationStack {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let now = Int64(ctx.date.timeIntervalSince1970)
                 let expired = request.isExpired(now: now)
                 List {
                     if let a = s.action { ActionSection(action: a, title: s.title) }
-                    Section {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if s.action == nil {
-                                RequestHeading(title: s.title, kind: s.kind, font: .title2.bold(), badgeFont: .title3)
-                            } else {
-                                Text("SSH login").font(.headline)
+                    if let a = s.server {
+                        ServerApprovalSection(approval: a, kind: s.kind, warning: s.warning)
+                    } else {
+                        Section {
+                            VStack(alignment: .leading, spacing: 6) {
+                                if s.action == nil {
+                                    RequestHeading(title: s.title, kind: s.kind, font: .title2.bold(), badgeFont: .title3)
+                                } else {
+                                    Text("SSH login").font(.headline)
+                                }
+                                Text(s.detail).font(.body)
+                                if let fp = s.hostFingerprint, s.hostName == nil || !s.hostIsBuiltIn {
+                                    Text(fp).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                }
                             }
-                            Text(s.detail).font(.body)
-                            if let fp = s.hostFingerprint, s.hostName == nil {
-                                Text(fp).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            if s.hostFingerprint != nil, !s.hostIsBuiltIn {
+                                Button(s.hostName == nil ? "Name This Server" : "Change Name", systemImage: "tag") { naming = true }
+                                    .accessibilityIdentifier("name-server")
                             }
-                        }
-                        if let w = s.warning {
-                            Label(w, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        }
-                    } header: { Text("What will be signed") }
+                            if let w = s.warning {
+                                Label(w, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            }
+                        } header: { Text("What will be signed") }
+                    }
+
+                    if case let .success(covered)? = scope, timed > 0 { TimedCoverSection(scope: covered) }
 
                     Section("Key") {
                         if let name = s.keyName {
@@ -175,9 +188,8 @@ struct ApprovalSheet: View {
                         }
                     }
 
-                    if s.keyPolicy == .timed, !s.keyInvalidated {
-                        TimedSection(scope: TimedApproval.scope(of: request.request),
-                                     seconds: Binding(get: { timed }, set: { timedChoice = $0 }))
+                    if case let .failure(reason)? = scope {
+                        Section("Approval") { Text(reason.message).font(.footnote).foregroundStyle(.secondary) }
                     }
 
                     Section("Desktop") {
@@ -210,34 +222,41 @@ struct ApprovalSheet: View {
                     }
                 }
                 .safeAreaInset(edge: .bottom) {
-                    HStack(spacing: 12) {
-                        Button(role: .destructive) { act { await model.deny(request) } } label: {
-                            Text("Deny").lineLimit(1).frame(maxWidth: .infinity)
+                    VStack(spacing: 10) {
+                        if case .success? = scope {
+                            TimedPicker(choices: model.timedChoices, seconds: Binding(get: { timed }, set: { timedChoice = $0 }))
                         }
-                        .buttonStyle(.bordered)
-                        // Short, one-line labels keep the bar compact; the key's policy is
-                        // shown in the Key section above and as the accessibility hint.
-                        Button { act { await model.approve(request, timed: timed > 0 ? timed : nil) } } label: {
-                            Group {
-                                if s.keyInvalidated {
-                                    // Sends the "key invalidated" error so the desktop fails fast.
-                                    Label("Tell desktop", systemImage: "exclamationmark.bubble")
-                                } else {
-                                    switch s.keyPolicy {
-                                    case .userPresence, .biometry, .timed: Label("Approve", systemImage: BiometryKind.current.symbol)
-                                    default: Label("Approve", systemImage: "checkmark")
+                        HStack(spacing: 12) {
+                            Button(role: .destructive) { act { await model.deny(request) } } label: {
+                                Text("Deny").lineLimit(1).frame(maxWidth: timed > 0 ? nil : .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            // Short, one-line labels keep the bar compact; the key's policy is
+                            // shown in the Key section above and as the accessibility hint.
+                            Button { act { await model.approve(request, timed: timed > 0 ? timed : nil) } } label: {
+                                Group {
+                                    if s.keyInvalidated {
+                                        // Sends the "key invalidated" error so the desktop fails fast.
+                                        Label("Tell desktop", systemImage: "exclamationmark.bubble")
+                                    } else {
+                                        switch s.keyPolicy {
+                                        case .timed where timed > 0:
+                                            Label("Approve for \(Strings.timedDurationShort(timed))", systemImage: BiometryKind.current.symbol)
+                                        case .userPresence, .biometry, .timed: Label("Approve", systemImage: BiometryKind.current.symbol)
+                                        default: Label("Approve", systemImage: "checkmark")
+                                        }
                                     }
                                 }
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity)
                             }
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .frame(maxWidth: .infinity)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(s.keyName == nil)
+                            .accessibilityHint(s.keyPolicy.map { Text(Strings.policyName($0)) } ?? Text(""))
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(s.keyName == nil)
-                        .accessibilityHint(s.keyPolicy.map { Text(Strings.policyName($0)) } ?? Text(""))
+                        .controlSize(.large)
                     }
-                    .controlSize(.large)
                     .disabled(expired || working)
                     .padding()
                     .background(.bar)
@@ -249,6 +268,9 @@ struct ApprovalSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Later") { dismiss() } } }
         }
         .interactiveDismissDisabled(working)
+        .sheet(isPresented: $naming) {
+            if let fp = s.hostFingerprint { NameHostSheet(fingerprint: fp, current: s.hostName ?? "") }
+        }
     }
 
     private func act(_ work: @escaping @MainActor () async -> Void) {
@@ -260,34 +282,40 @@ struct ApprovalSheet: View {
     }
 }
 
-/// Timed keys: approve once or for a while, and exactly what that would cover.
-struct TimedSection: View {
-    let scope: Result<TimedScope, TimedRefusal>
+/// Timed keys: approve once or for a while. Next to the buttons, so the time is
+/// always in view when approving.
+struct TimedPicker: View {
+    let choices: [Int64]
     @Binding var seconds: Int64
 
     var body: some View {
-        Section {
-            switch scope {
-            case let .success(scope):
-                Picker("Approve", selection: $seconds) {
-                    ForEach([0] + TimedApproval.durations, id: \.self) { Text(Strings.timedDuration($0)).tag($0) }
-                }
-                .accessibilityIdentifier("timed-picker")
-                if seconds > 0 {
-                    LabeledContent("Covers") {
-                        VStack(alignment: .trailing) {
-                            Text(scope.title)
-                            Text(scope.detail).font(.caption)
-                        }
-                    }
-                    Label(Strings.timedScopeNote, systemImage: "exclamationmark.shield")
-                        .font(.footnote).foregroundStyle(.orange)
-                }
-            case let .failure(reason):
-                Text(reason.message).font(.footnote).foregroundStyle(.secondary)
+        HStack {
+            Text("Approve")
+            Spacer()
+            Picker("Approve", selection: $seconds) {
+                ForEach([0] + choices, id: \.self) { Text(Strings.timedDuration($0)).tag($0) }
             }
-        } header: {
-            Text("Approval")
+            .labelsHidden()
+            .accessibilityIdentifier("timed-picker")
+        }
+    }
+}
+
+/// Exactly what a timed approval would cover.
+struct TimedCoverSection: View {
+    @Environment(AppModel.self) private var model
+    let scope: TimedScope
+
+    var body: some View {
+        Section("Approval") {
+            LabeledContent("Covers") {
+                VStack(alignment: .trailing) {
+                    Text(scope.title)
+                    Text(scope.detail(model.hosts)).font(.caption)
+                }
+            }
+            Label(Strings.timedScopeNote, systemImage: "exclamationmark.shield")
+                .font(.footnote).foregroundStyle(.orange)
         }
     }
 }
@@ -333,6 +361,41 @@ struct ActionSection: View {
             Text("What will run")
         } footer: {
             Text("Silo checked that this login goes to this server as this user. The command is what silo-agent on your desktop runs with it.")
+        }
+    }
+}
+
+/// §7: sudo or another PAM service on a server, as that server describes it.
+struct ServerApprovalSection: View {
+    let approval: ServerApproval
+    let kind: RequestKind
+    let warning: String?
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                RequestHeading(title: approval.service, kind: kind, font: .title2.bold())
+                // Above the command, which can be long.
+                Text("on \(approval.host) by \(approval.requestedBy)")
+                if let warning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                Text(approval.command ?? String(localized: "command not reported"))
+                    .font(.callout.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(.quaternary, in: .rect(cornerRadius: 8))
+                    .accessibilityLabel(Text("Command: \(approval.command ?? String(localized: "command not reported"))"))
+            }
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+            if let account = approval.account { LabeledContent("Account", value: account) }
+            if let dir = approval.directory { LabeledContent("Folder") { Text(dir).font(.caption.monospaced()) } }
+            if let via = approval.via { LabeledContent("Connected through") { Text(via).font(.caption) } }
+        } header: {
+            Text("What the server will allow")
+        } footer: {
+            Text("The server wrote these details, including its own name. Your approval is only good for this one request.")
         }
     }
 }

@@ -9,6 +9,7 @@ extension RequestKind {
         case .gitSigning: .green
         case .login: .purple
         case .command: .teal
+        case .serverApproval: .brown
         case .fileSignature: .gray
         case .unknown: .red
         }
@@ -20,6 +21,7 @@ extension RequestKind {
         case .gitSigning: "Git signing"
         case .login: "SSH login"
         case .command: "Command"
+        case .serverApproval: "Server command"
         case .fileSignature: "File signature"
         case .unknown: "Unknown data"
         }
