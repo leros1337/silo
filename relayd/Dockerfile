@@ -4,7 +4,7 @@
 # relayd/Dockerfile.dockerignore keeps the context to proto/go and relayd.
 
 # Base images pinned by digest (Dependabot's docker updates bump them).
-FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOWORK=off GOFLAGS=-trimpath GOTOOLCHAIN=local
 COPY proto/go/go.mod proto/go/go.sum proto/go/
