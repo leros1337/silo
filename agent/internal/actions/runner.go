@@ -72,6 +72,7 @@ type Runner struct {
 
 	running  atomic.Int32
 	onListen func(socket string) // tests
+	onStart  func()              // tests: the command runs, its pid is not recorded yet
 }
 
 func (r *Runner) log() *slog.Logger {
@@ -118,12 +119,18 @@ func (r *Runner) Run(ctx context.Context, a Action, caller *msg.Process) (Result
 	ctx, cancel := context.WithTimeout(ctx, a.RunTimeout())
 	defer cancel()
 	signer := &actionSigner{inner: r.Signer, action: a, msg: a.Msg(caller), max: a.Logins()}
-	var childPID atomic.Int64
+	var childPID int
+	pidKnown := make(chan struct{}) // closed once childPID is set
 	srv := &sshagent.Server{Keys: keys, Signer: signer, Desktop: r.Desktop, Log: r.log()}
 	cl := &childListener{Listener: l, log: r.log(), allow: func(c net.Conn) bool {
+		// The command can connect before Start has returned here.
+		select {
+		case <-pidKnown:
+		case <-ctx.Done():
+			return false
+		}
 		pid, err := peer.ConnPID(c)
-		child := int(childPID.Load())
-		return err == nil && child > 0 && peer.DescendsFrom(pid, child)
+		return err == nil && peer.DescendsFrom(pid, childPID)
 	}}
 	served := make(chan struct{})
 	go func() { _ = srv.Serve(ctx, cl); close(served) }()
@@ -157,8 +164,12 @@ func (r *Runner) Run(ctx context.Context, a Action, caller *msg.Process) (Result
 		output.finish()
 		return Result{Exit: -1, Error: err.Error()}, nil
 	}
+	if r.onStart != nil {
+		r.onStart()
+	}
 	group.started(cmd.Process)
-	childPID.Store(int64(cmd.Process.Pid))
+	childPID = cmd.Process.Pid
+	close(pidKnown)
 	output.started()
 	waitErr := cmd.Wait()
 	output.finish()
