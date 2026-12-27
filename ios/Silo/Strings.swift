@@ -53,7 +53,7 @@ enum Strings {
 
     static var timedFooter: String {
         String(localized: "policy.timed.footer",
-               defaultValue: "Asks for \(BiometryKind.current.name) or the passcode. You can then let matching requests from the same computer be signed for up to an hour without asking again.",
+               defaultValue: "Asks for \(BiometryKind.current.name) or the passcode. You can then let matching requests from the same computer be signed for a limited time without asking again.",
                comment: "Footer under the policy picker for timed keys")
     }
 
@@ -76,7 +76,18 @@ enum Strings {
     }
 
     static func timedDuration(_ seconds: Int64) -> String {
-        seconds == 0 ? String(localized: "Once") : Duration.seconds(seconds).formatted(.units(allowed: [.minutes], width: .wide))
+        seconds == 0 ? String(localized: "Once") : Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .wide))
+    }
+
+    /// For the Approve button, e.g. "5 min".
+    static func timedDurationShort(_ seconds: Int64) -> String {
+        Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+    }
+
+    static var timedChoicesFooter: String {
+        String(localized: "settings.timed_choices.footer",
+               defaultValue: "The approval screen offers these times. The longer an approval lasts, the longer any program on that computer can use the key without asking.",
+               comment: "Settings footer under the list of times for timed keys")
     }
 
     static var backupTip: String {

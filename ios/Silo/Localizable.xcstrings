@@ -176,7 +176,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Asks for %@ or the passcode. You can then let matching requests from the same computer be signed for up to an hour without asking again."
+            "value" : "Asks for %@ or the passcode. You can then let matching requests from the same computer be signed for a limited time without asking again."
           }
         }
       }

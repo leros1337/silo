@@ -41,6 +41,8 @@ final class AppModel {
     /// Timed approvals in force, and what was signed under them (§4.4.1).
     private(set) var timedGrants: [TimedGrant] = []
     private(set) var autoSignatures: [AutoSignature] = []
+    /// The user's own names for servers, on this phone only.
+    private(set) var hosts = HostNames()
     /// Last request from / last delivery to each desktop.
     private(set) var activity: [String: DesktopActivity] = [:]
 
@@ -48,6 +50,8 @@ final class AppModel {
     var reuseMinutes: Int { didSet { defaults.set(reuseMinutes, forKey: "reuseMinutes"); authCache.reuseWindow = TimeInterval(reuseMinutes * 60) } }
     /// Preselected in the approval sheet for timed keys, in seconds; 0 = once (§4.4.1).
     var timedDefaultSeconds: Int { didSet { defaults.set(timedDefaultSeconds, forKey: "timedDefaultSeconds") } }
+    /// The times the approval sheet offers for timed keys, in seconds.
+    private(set) var timedChoices: [Int64] { didSet { defaults.set(timedChoices.map(Int.init), forKey: "timedChoices") } }
     var phoneName: String { didSet { defaults.set(phoneName, forKey: "phoneName") } }
     /// Hex APNs token. Registered with relays only (§6.5), never sent to desktops.
     private(set) var apnsToken: String
@@ -74,6 +78,7 @@ final class AppModel {
         let reuse = defaults.integer(forKey: "reuseMinutes")
         reuseMinutes = reuse
         timedDefaultSeconds = defaults.integer(forKey: "timedDefaultSeconds")
+        timedChoices = TimedApproval.choices((defaults.array(forKey: "timedChoices") as? [Int])?.map(Int64.init))
         phoneName = defaults.string(forKey: "phoneName") ?? UIDevice.current.name
         apnsToken = defaults.string(forKey: "apnsToken") ?? ""
         authCache = AuthenticationContextCache(reuseWindow: TimeInterval(reuse * 60))
@@ -132,6 +137,7 @@ final class AppModel {
         pendingUnpairs = container.tombstones.count
         timedGrants = container.timedGrants()
         autoSignatures = container.autoSignatures()
+        hosts = container.hostNames()
         activity = container.activities()
         if let p = presentedRequest, !pending.contains(where: { $0.id == p.id }) { presentedRequest = nil }
     }
@@ -180,7 +186,34 @@ final class AppModel {
     }
 
     func summary(for p: PendingRequest) -> RequestSummary {
-        RequestDescriber.describe(p, keys: keys.map(KeyIndexEntry.init), desktop: desktops.first { $0.id == p.desktopID })
+        RequestDescriber.describe(p, keys: keys.map(KeyIndexEntry.init), desktop: desktops.first { $0.id == p.desktopID }, hosts: hosts)
+    }
+
+    // MARK: settings
+
+    /// Shows or hides one time in the approval sheet. The last one stays; hiding
+    /// the default makes "Once" the default.
+    func setTimedChoice(_ seconds: Int64, shown: Bool) {
+        timedChoices = TimedApproval.choices(timedChoices, seconds, shown: shown)
+        if timedDefaultSeconds != 0, !timedChoices.contains(Int64(timedDefaultSeconds)) { timedDefaultSeconds = 0 }
+    }
+
+    // MARK: names for servers
+
+    /// Each returns what to tell the user if it didn't work.
+    func nameHost(fingerprint: String, _ name: String) -> String? { changeHosts { try $0.nameHost(fingerprint: fingerprint, name) } }
+    func renameHost(_ h: NamedHost, to name: String) -> String? { changeHosts { try $0.renameHost(id: h.id, to: name) } }
+    func removeHostKey(_ fingerprint: String) { _ = changeHosts { try $0.removeHostKey(fingerprint: fingerprint) } }
+    func removeHost(_ h: NamedHost) { _ = changeHosts { try $0.removeHost(id: h.id) } }
+
+    private func changeHosts(_ change: (AppGroupContainer) throws -> Void) -> String? {
+        defer { refresh() }
+        do {
+            try change(container)
+            return nil
+        } catch {
+            return (error as? HostNameError)?.message ?? String(localized: "The name couldn't be saved.")
+        }
     }
 
     /// This phone's fingerprint (§5), as `silo-agent pair` shows it.
@@ -431,8 +464,8 @@ final class AppModel {
                 if let timed {
                     // Never from the "Reuse Face ID" cache: starting one always asks.
                     let ctx = LAContext()
-                    let minutes = Duration.seconds(timed).formatted(.units(allowed: [.minutes], width: .wide))
-                    try await ctx.evaluatePolicy(laPolicy, localizedReason: String(localized: "Approve \(s.title) for \(s.desktopName) for \(minutes)"))
+                    let time = Strings.timedDuration(timed)
+                    try await ctx.evaluatePolicy(laPolicy, localizedReason: String(localized: "Approve \(s.title) for \(s.desktopName) for \(time)"))
                     context = ctx
                 } else {
                     context = try await authCache.evaluatedContext(

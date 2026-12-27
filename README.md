@@ -147,13 +147,13 @@ Each key has a policy for how its use is approved:
 - **Face ID or passcode** (default): survives Face ID and Touch ID changes.
 - **Face ID only, strict**: bound to the enrolled biometrics. Adding a fingerprint or appearance, or resetting Face ID, destroys the key. The app detects this and offers a replacement.
 - **Tap to approve**: the device must be unlocked, and you tap Approve in the notification.
-- **Face ID, then timed**: after Face ID or the passcode you can approve matching requests (Git signing, or logins to one server) from one computer for 5, 15 or 60 minutes (Settings has the default, "Once" at first). Silo then signs them in the background and shows a silent notification for each. **Less secure**: only the app asks for Face ID, not the Secure Enclave, and any program on that computer can use the key while the approval lasts. Needs a new key, Silo 1.2 or later and `silo-agent` 0.6.0 or later.
+- **Face ID, then timed**: after Face ID or the passcode you can approve matching requests (Git signing, or logins to one server) from one computer for a while: 1, 5, 15 or 60 minutes, or up to 4 hours if you add it in Settings (which also has the default, "Once" at first). Silo then signs them in the background and shows a silent notification for each. **Less secure**: only the app asks for Face ID, not the Secure Enclave, and any program on that computer can use the key while the approval lasts. Needs a new key, Silo 1.2 or later and `silo-agent` 0.6.0 or later.
 
 ## Security model
 
 - **Pairing** uses a QR code, Face ID or Touch ID on the phone, and a **6-digit code confirmed on both screens**, so a captured or phishing QR code can't silently pair a foreign device. Each side shows the other's fingerprint.
 - **Messages** between phone and desktop are encrypted (HPKE) and signed (ECDSA) end to end, with replay protection. Relays only see ciphertext.
-- **The phone classifies each request itself** (SSH login as `git` to github.com, a git signature, unknown data) and flags forwarded agents. Desktop-reported details are shown as advisory only, and the desktop label is the name stored at pairing.
+- **The phone classifies each request itself** (SSH login as `git` to github.com, a git signature, `sudo` on a server through `pam_ssh_agent_auth`, unknown data) and flags forwarded agents. You can give your own servers names, which stay on the phone. Desktop-reported details are shown as advisory only, and the desktop label is the name stored at pairing.
 - **Push is authorised by the phone.** The phone registers its own push token with the relay and gives each desktop a signed, revocable grant. Desktops never learn the push token.
 - **Unpairing is mutual**: either side can unpair, and the other side forgets the pairing and drops anything else from it.
 - **The desktop identity** is kept in the macOS Keychain or Windows DPAPI. Every signature that comes back is verified before it goes to ssh or git. Desktops also enforce rate limits, the per-sender relay limit, and cancel a request when its client disconnects.

@@ -23,6 +23,10 @@ public struct RequestSummary: Hashable, Sendable {
     public var keyAlgorithm: SSHKeyAlgorithm?
     public var hostName: String?
     public var hostFingerprint: String?
+    /// The server is in the built-in table; else `hostName` is the user's own.
+    public var hostIsBuiltIn: Bool = false
+    /// Sudo or another PAM service on a server, from the signed data.
+    public var server: ServerApproval?
     /// The user's name for the desktop, else the one stored at pairing (§4.1):
     /// the primary label, never `ctx.desktop`.
     public var desktopName: String
@@ -41,6 +45,23 @@ public struct RequestSummary: Hashable, Sendable {
     /// §4.1.1: the command this login runs, set only when it agrees with the
     /// login being signed (user and host key).
     public var action: ActionSummary?
+}
+
+/// What a server's PAM module says it asks for (§7), ready to show. The server
+/// wrote all of it, so nothing here proves which server it is.
+public struct ServerApproval: Hashable, Sendable {
+    /// PAM service: `sudo`, `su`, …
+    public var service: String
+    public var host: String
+    public var requestedBy: String
+    /// Whose authentication is asked for, when it isn't the one asking.
+    public var account: String?
+    /// Shell-quoted, with hidden characters escaped; nil = not reported.
+    public var command: String?
+    public var directory: String?
+    /// The server the agent was forwarded to, reported by the desktop: the
+    /// user's or built-in name, else the fingerprint.
+    public var via: String?
 }
 
 /// A verified §4.1.1 action, ready to show.
@@ -88,7 +109,7 @@ public enum RequestDescriber {
     /// `desktop`: the stored record of the authenticated sender (`env.from`); its
     /// name and fingerprint are the label (§4.1).
     public static func describe(_ p: PendingRequest, keys: [KeyIndexEntry], desktop: DesktopRecord? = nil, now: Date = Date(),
-                                knownHosts: [String: String] = KnownHosts.fingerprints) -> RequestSummary {
+                                hosts: HostNames = HostNames()) -> RequestSummary {
         let req = p.request
         let key = keys.first { $0.blob == req.key.data }
         let ctx = req.ctx
@@ -130,14 +151,15 @@ public enum RequestDescriber {
             if let hostKey {
                 let fp = SSHFingerprint.sha256(hostKey)
                 s.hostFingerprint = fp
-                s.hostName = knownHosts[fp]
+                s.hostName = hosts.name(for: fp)
+                s.hostIsBuiltIn = KnownHosts.name(forFingerprint: fp) != nil
                 let host = s.hostName ?? String(localized: "unknown host \(fp)")
                 s.detail = String(localized: "as \(ua.user) to \(host)")
                 if fromDesktop { s.detail += " " + String(localized: "(reported by desktop)") }
             } else {
                 s.detail = String(localized: "as \(ua.user) (host not identified)")
             }
-            s.kind = .login(user: ua.user, hostName: s.hostName)
+            s.kind = .login(user: ua.user, hostKey: s.hostFingerprint)
             var warnings: [String] = []
             if let a = ctx?.action {
                 if ActionText.wellFormed(a), a.user == ua.user, let fp = s.hostFingerprint, fp == a.hostKey {
@@ -153,9 +175,28 @@ public enum RequestDescriber {
                 warnings.append(String(localized: "The login is for a different key than the one requested."))
             }
             s.warning = warnings.isEmpty ? nil : warnings.joined(separator: " ")
+        case let .pam(pam):
+            let via = ctx?.sessionBind?.hostKey?.data.nilIfEmpty.map(SSHFingerprint.sha256)
+            let a = approval(pam, via: via.map { hosts.name(for: $0) ?? $0 })
+            s.server = a
+            s.kind = .serverApproval
+            s.title = a.service
+            // The server first: a long command must not push it out of sight.
+            let command = a.command ?? String(localized: "command not reported")
+            s.detail = String(localized: "on \(a.host) by \(a.requestedBy): \(command)")
+            var warnings: [String] = []
+            if a.command == nil {
+                warnings.append(String(localized: "The server didn't say which command this is for."))
+            } else if pam.commandMayBeCut {
+                warnings.append(String(localized: "The command may be longer than shown: the server may have cut it."))
+            }
+            if pam.key != req.key.data {
+                warnings.append(String(localized: "The server asks about a different key than the one requested."))
+            }
+            s.warning = warnings.isEmpty ? nil : warnings.joined(separator: " ")
         case .unknown:
             s.title = String(localized: "Unknown data")
-            s.detail = String(localized: "\(req.data.data.count) bytes that are neither a Git signature nor an SSH login")
+            s.detail = String(localized: "\(req.data.data.count) bytes that are not a Git signature, an SSH login or a sudo request")
             s.warning = String(localized: "Only approve if you know exactly what this is.")
         }
         // §4.1.1: an action is only ever shown on the SSH login it matches.
@@ -177,6 +218,16 @@ public enum RequestDescriber {
             }
         }
         return s
+    }
+
+    static func approval(_ p: PAMRequestInfo, via: String?) -> ServerApproval {
+        func shown(_ s: String, or missing: String) -> String { s.isEmpty ? missing : ActionText.visible(s) }
+        let unknown = String(localized: "unknown")
+        return ServerApproval(service: shown(p.service, or: "PAM"), host: shown(p.host, or: String(localized: "an unnamed server")),
+                              requestedBy: shown(p.requestingUser, or: unknown),
+                              account: p.user == p.requestingUser ? nil : shown(p.user, or: unknown),
+                              command: p.command.isEmpty ? nil : ActionText.command(p.command),
+                              directory: p.directory.isEmpty ? nil : ActionText.visible(p.directory), via: via)
     }
 
     static func mismatch(_ name: String) -> String {
