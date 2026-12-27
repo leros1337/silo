@@ -342,7 +342,8 @@ that predate it would reject the whole key list. They show "tap to approve".
 #### 4.4.1 Timed approvals
 
 For a `timed` key the phone may offer, next to "approve once", to approve
-matching requests for 5, 15 or 60 minutes. "Once" is preselected unless the user
+matching requests for a time, at most 4 hours. The user picks which times the app
+offers (1, 5, 15 and 60 minutes at first). "Once" is preselected unless the user
 chose another default in the app's settings; a default never skips the approval. The notification extension
 then signs them, since the app is normally in the background.
 
@@ -949,7 +950,28 @@ The phone parses `data` itself:
   ‖ string `"publickey"` or `"publickey-hostbound-v00@openssh.com"` ‖ bool TRUE
   ‖ string algorithm ‖ string public key blob ‖ (hostbound only) string server host key.
   Show `user`, and the host key fingerprint (from hostbound or `session_bind`),
-  mapped to a known name when it matches a built-in table (github.com, gitlab.com, …).
+  mapped to a known name when it matches a built-in table (github.com, gitlab.com, …),
+  or to the user's own name for that key. The user's names stay on the phone, can't
+  replace or repeat a built-in one, and never change what kind of request it is.
+- **PAM request** (`pam_ssh_agent_auth`, or `pam_rssh` with
+  `challenge=pam_ssh_agent_auth`; usually `sudo` on a server, through a forwarded
+  agent): string request ‖ byte 54 ‖ string requesting user ‖ string
+  `"pam_ssh_agent_auth"` ‖ string `"publickey"` ‖ bool TRUE ‖ string algorithm ‖ string
+  public key blob, where request = uint32 101 ‖ string cookie (≥ 16 bytes) ‖ string user ‖
+  string requesting user (the same as outside) ‖ string PAM service ‖ string working
+  directory ‖ string command ‖ string host ‖ uint64 Unix time, and command = empty, or
+  uint32 count (≥ 1) ‖ count × string. Users, service and host must be UTF-8. Show
+  service, host, requesting user and command, with hidden characters escaped and the host
+  before the command.
+  - All of it is the server's own account of itself: `host` is its hostname, not proof of
+    which server it is. The server checks the signature against its own copy, so an
+    approval is good for that one request only.
+  - `user` is `PAM_USER`. For `sudo` that is whose authentication is asked for, normally the
+    caller. The data doesn't say who the command runs as, so don't claim it does.
+  - `pam_ssh_agent_auth` silently keeps only 256 bytes of an argument and 255 arguments, and
+    drops empty ones. Warn when an argument has exactly 256 bytes, when there are 255 or
+    more, and when there is no command at all.
+  - Never covered by a timed approval (§4.4.1).
 - Anything else: **Unknown data**, shown with a warning.
 
 `string` = uint32 big-endian length ‖ bytes.

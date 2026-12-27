@@ -87,6 +87,13 @@ func describe(e broker.Event) string {
 			return "SSH login as " + u
 		}
 		return "SSH login"
+	case sshwire.KindPAM:
+		p := e.Data.PAM
+		if p == nil {
+			break
+		}
+		// The server chose all of this text; the phone shows the whole command.
+		return clean(p.Service, "PAM") + " on " + clean(p.Host, "an unnamed server")
 	case sshwire.KindSSHSIG:
 		switch e.Data.Namespace {
 		case "git":

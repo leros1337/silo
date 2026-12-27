@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math/big"
+	"unicode/utf8"
 
 	"github.com/leros1337/silo/proto/go/proto"
 )
@@ -118,6 +119,15 @@ func (r *reader) string() ([]byte, bool) {
 	return s, true
 }
 
+func (r *reader) uint32() (uint32, bool) {
+	if len(r.b) < 4 {
+		return 0, false
+	}
+	n := binary.BigEndian.Uint32(r.b)
+	r.b = r.b[4:]
+	return n, true
+}
+
 func (r *reader) byte() (byte, bool) {
 	if len(r.b) < 1 {
 		return 0, false
@@ -187,12 +197,20 @@ const (
 	KindUnknown  DataKind = "unknown"
 	KindSSHSIG   DataKind = "sshsig"
 	KindUserAuth DataKind = "userauth"
+	// KindPAM: pam_ssh_agent_auth, or pam_rssh with challenge=pam_ssh_agent_auth
+	// (usually sudo on a server).
+	KindPAM DataKind = "pam"
 )
 
 const (
 	msgUserAuthRequest = 50
 	methodPublicKey    = "publickey"
 	methodHostBound    = "publickey-hostbound-v00@openssh.com"
+
+	msgUserAuthTrustRequest = 54
+	pamService              = "pam_ssh_agent_auth"
+	pamRequestV1            = 101
+	pamMinCookie            = 16
 )
 
 // Classification describes what a signature request is for.
@@ -207,6 +225,23 @@ type Classification struct {
 	HostBound bool      `json:"host_bound,omitempty"`
 	Key       proto.B64 `json:"key,omitempty"`
 	HostKey   proto.B64 `json:"host_key,omitempty"`
+	// pam (Key is set too)
+	PAM *PAMRequest `json:"pam,omitempty"`
+}
+
+// PAMRequest is what a server's PAM module asks to have signed. All of it is
+// the server's own account of itself.
+type PAMRequest struct {
+	// User is PAM_USER. For sudo that is the account whose authentication is
+	// asked for (normally the caller), not the one the command will run as.
+	User           string `json:"user"`
+	RequestingUser string `json:"requesting_user"`
+	Service        string `json:"service"`
+	Dir            string `json:"dir,omitempty"`
+	// Command is the command line, nil if the module couldn't read it.
+	Command []string `json:"command,omitempty"`
+	Host    string   `json:"host"`
+	Time    uint64   `json:"time"`
 }
 
 // Classify parses data per PROTOCOL.md §7. It never fails; unparseable data
@@ -216,6 +251,9 @@ func Classify(data []byte) Classification {
 		return c
 	}
 	if c, ok := classifyUserAuth(data); ok {
+		return c
+	}
+	if c, ok := classifyPAM(data); ok {
 		return c
 	}
 	return Classification{Kind: KindUnknown}
@@ -269,4 +307,92 @@ func classifyUserAuth(data []byte) (Classification, bool) {
 		return Classification{}, false
 	}
 	return c, true
+}
+
+// PAMData builds the blob pam_ssh_agent_auth asks the agent to sign.
+func PAMData(cookie []byte, r PAMRequest, keyBlob []byte) []byte {
+	return pamUserAuthData(pamRequestData(cookie, r), r.RequestingUser, keyBlob)
+}
+
+func pamRequestData(cookie []byte, r PAMRequest) []byte {
+	b := binary.BigEndian.AppendUint32(nil, pamRequestV1)
+	b = appendString(b, cookie)
+	b = appendString(b, []byte(r.User))
+	b = appendString(b, []byte(r.RequestingUser))
+	b = appendString(b, []byte(r.Service))
+	b = appendString(b, []byte(r.Dir))
+	var cmd []byte
+	if len(r.Command) > 0 {
+		cmd = binary.BigEndian.AppendUint32(nil, uint32(len(r.Command)))
+		for _, a := range r.Command {
+			cmd = appendString(cmd, []byte(a))
+		}
+	}
+	b = appendString(b, cmd)
+	b = appendString(b, []byte(r.Host))
+	return binary.BigEndian.AppendUint64(b, r.Time)
+}
+
+func pamUserAuthData(request []byte, user string, keyBlob []byte) []byte {
+	alg, _ := KeyType(keyBlob)
+	b := appendString(nil, request)
+	b = append(b, msgUserAuthTrustRequest)
+	b = appendString(b, []byte(user))
+	b = appendString(b, []byte(pamService))
+	b = appendString(b, []byte(methodPublicKey))
+	b = append(b, 1)
+	b = appendString(b, []byte(alg))
+	return appendString(b, keyBlob)
+}
+
+func classifyPAM(data []byte) (Classification, bool) {
+	none := Classification{}
+	r := reader{data}
+	request, ok1 := r.string()
+	t, ok2 := r.byte()
+	outerUser, ok3 := r.string()
+	svc, ok4 := r.string()
+	method, ok5 := r.string()
+	hasSig, ok6 := r.byte()
+	_, ok7 := r.string() // algorithm
+	key, ok8 := r.string()
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !ok8 || len(r.b) != 0 ||
+		t != msgUserAuthTrustRequest || string(svc) != pamService || string(method) != methodPublicKey || hasSig != 1 {
+		return none, false
+	}
+
+	r = reader{request}
+	version, ok1 := r.uint32()
+	cookie, ok2 := r.string()
+	user, ok3 := r.string()
+	ruser, ok4 := r.string()
+	service, ok5 := r.string()
+	dir, ok6 := r.string()
+	action, ok7 := r.string()
+	host, ok8 := r.string()
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !ok8 || len(r.b) != 8 ||
+		version != pamRequestV1 || len(cookie) < pamMinCookie || !bytes.Equal(ruser, outerUser) ||
+		!utf8.Valid(user) || !utf8.Valid(ruser) || !utf8.Valid(service) || !utf8.Valid(host) {
+		return none, false
+	}
+	p := &PAMRequest{User: string(user), RequestingUser: string(ruser), Service: string(service),
+		Dir: string(dir), Host: string(host), Time: binary.BigEndian.Uint64(r.b)}
+	if len(action) > 0 {
+		r = reader{action}
+		n, ok := r.uint32()
+		if !ok || n == 0 {
+			return none, false
+		}
+		for ; n > 0; n-- {
+			arg, ok := r.string()
+			if !ok {
+				return none, false
+			}
+			p.Command = append(p.Command, string(arg))
+		}
+		if len(r.b) != 0 {
+			return none, false
+		}
+	}
+	return Classification{Kind: KindPAM, Key: key, PAM: p}, true
 }

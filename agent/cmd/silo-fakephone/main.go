@@ -383,6 +383,9 @@ func describe(req msg.SignRequest) string {
 		if len(cl.HostKey) > 0 {
 			fmt.Fprintf(&b, " host key %s", sshwire.Fingerprint(cl.HostKey))
 		}
+	case sshwire.KindPAM:
+		fmt.Fprintf(&b, "Signature request: PAM %q on %q by %q (user %q), command %q in %q",
+			cl.PAM.Service, cl.PAM.Host, cl.PAM.RequestingUser, cl.PAM.User, cl.PAM.Command, cl.PAM.Dir)
 	default:
 		fmt.Fprintf(&b, "WARNING: unknown data (%d bytes)", len(req.Data))
 	}

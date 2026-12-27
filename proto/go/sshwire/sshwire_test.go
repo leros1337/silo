@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -153,5 +154,55 @@ func TestVectors(t *testing.T) {
 	}
 	if err := CheckVectors(raw); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClassifyPAM(t *testing.T) {
+	k := newKey(t)
+	x963, _ := k.PublicKey.Bytes()
+	blob := PublicKeyBlob(x963)
+	base := PAMRequest{User: "alice", RequestingUser: "alice", Service: "sudo", Dir: "/home/alice",
+		Command: []string{"sudo", "systemctl", "restart", "nginx"}, Host: "web1", Time: 1798467600}
+	cookie := bytes.Repeat([]byte{7}, 32)
+
+	c := Classify(PAMData(cookie, base, blob))
+	if c.Kind != KindPAM || !bytes.Equal(c.Key, blob) || c.PAM == nil || !reflect.DeepEqual(*c.PAM, base) {
+		t.Fatalf("got %+v", c)
+	}
+	// The module couldn't read the command: an empty string, without a count.
+	none := base
+	none.Command = nil
+	if c := Classify(PAMData(cookie, none, blob)); c.Kind != KindPAM || c.PAM.Command != nil {
+		t.Fatalf("no command: %+v", c)
+	}
+
+	good := PAMData(cookie, base, blob)
+	inner := pamRequestData(cookie, base)
+	badVersion := append([]byte(nil), inner...)
+	badVersion[3] = 102
+	badCount := bytes.Replace(good, append([]byte{0, 0, 0, 4}, appendString(nil, []byte("sudo"))...),
+		append([]byte{0, 0, 0, 5}, appendString(nil, []byte("sudo"))...), 1)
+	hugeCount := bytes.Replace(good, append([]byte{0, 0, 0, 4}, appendString(nil, []byte("sudo"))...),
+		append([]byte{255, 255, 255, 255}, appendString(nil, []byte("sudo"))...), 1)
+	notUTF8 := base
+	notUTF8.Host = "web\xff"
+	for name, d := range map[string][]byte{
+		"trailing bytes":       append(append([]byte(nil), good...), 0),
+		"truncated":            good[:len(good)-1],
+		"inner trailing bytes": pamUserAuthData(append(append([]byte(nil), inner...), 0), "alice", blob),
+		"another version":      pamUserAuthData(badVersion, "alice", blob),
+		"another outer user":   pamUserAuthData(inner, "mallory", blob),
+		"wrong argument count": badCount,
+		"huge argument count":  hugeCount,
+		"short cookie":         PAMData(cookie[:15], base, blob),
+		"host is not UTF-8":    PAMData(cookie, notUTF8, blob),
+		"inner data alone":     inner,
+	} {
+		if c := Classify(d); c.Kind != KindUnknown {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	if bytes.Equal(badCount, good) || bytes.Equal(hugeCount, good) {
+		t.Fatal("the count wasn't changed")
 	}
 }
