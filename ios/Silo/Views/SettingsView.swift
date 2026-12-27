@@ -43,6 +43,13 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Connect over Tailscale", isOn: $model.usesTailscale)
+                        .accessibilityIdentifier("uses-tailscale")
+                } header: {
+                    InfoHeader("Connection", info: Text("When on, Silo tries your computer's Tailscale address first and uses the relay if it doesn't answer quickly. Turn it off if this iPhone doesn't use Tailscale. Pairing, and desktops without a relay, always try the direct address."))
+                }
+
+                Section {
                     let relays = model.knownRelays
                     ForEach(relays) { relay in
                         RelayRow(relay: relay) {

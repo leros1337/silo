@@ -683,6 +683,14 @@ when it has backups, §6.8). A connection error, timeout or `5xx`
 moves on to the next transport. A `4xx` is a final rejection: stop, no fallback.
 Desktops must therefore use `5xx`/`503` for transient failures only.
 
+When both are available, the phone may start on the relays while an endpoint is
+still unanswered (the app does after 300 ms); the first `2xx` wins. The desktop may
+then receive the same envelope twice and must accept it only once. A `404` or `409`
+from an endpoint may mean that the relay's copy came first, so once the relays have
+been started the phone waits for their answer before treating it as a rejection.
+The user can turn endpoints off; the phone then uses them only for pairing and for
+desktops without a relay.
+
 ### 6.3 Fetch path for large requests
 
 APNs payloads are limited to 4096 bytes. ML-DSA-87 key blobs (2.6 KB) and SSH
