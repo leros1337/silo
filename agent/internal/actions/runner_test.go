@@ -178,6 +178,19 @@ func TestRunAddsTheActionToItsLogin(t *testing.T) {
 	}
 }
 
+// The command may connect before Run has recorded its pid.
+func TestRunServesACommandThatConnectsAtOnce(t *testing.T) {
+	r, a, sig := newRunner(t, "sign")
+	r.onStart = func() { time.Sleep(500 * time.Millisecond) }
+	res, err := r.Run(context.Background(), a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := string(res.Output); res.Exit != 0 || !strings.Contains(out, "sign 0 ok") || len(sig.calls()) != 1 {
+		t.Fatalf("%+v %s", res, out)
+	}
+}
+
 func TestRunCapsLogins(t *testing.T) {
 	r, a, sig := newRunner(t, "sign", "SILO_SIGNS=3")
 	a.MaxLogins = 2
