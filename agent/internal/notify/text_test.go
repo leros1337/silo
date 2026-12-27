@@ -50,6 +50,10 @@ func TestTextWhatIsSigned(t *testing.T) {
 		{sshwire.Classification{Kind: sshwire.KindSSHSIG, Namespace: "git"}, "Git signature from ssh"},
 		{sshwire.Classification{Kind: sshwire.KindSSHSIG, Namespace: "file"}, "File signature from ssh"},
 		{sshwire.Classification{Kind: sshwire.KindSSHSIG, Namespace: "x@y.z"}, "Signature (x@y.z) from ssh"},
+		{sshwire.Classification{Kind: sshwire.KindPAM, PAM: &sshwire.PAMRequest{Service: "sudo", Host: "web1"}}, "sudo on web1 from ssh"},
+		{sshwire.Classification{Kind: sshwire.KindPAM, PAM: &sshwire.PAMRequest{Service: "sudo", Host: "a\nb\x1b"}}, "sudo on a b from ssh"},
+		{sshwire.Classification{Kind: sshwire.KindPAM, PAM: &sshwire.PAMRequest{}}, "PAM on an unnamed server from ssh"},
+		{sshwire.Classification{Kind: sshwire.KindPAM}, "Signature from ssh"},
 		{sshwire.Classification{Kind: sshwire.KindUnknown}, "Signature from ssh"},
 	} {
 		e.Data = c.data

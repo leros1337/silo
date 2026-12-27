@@ -85,6 +85,11 @@ func GenerateVectors() ([]byte, error) {
 		{"userauth publickey", UserAuthData(sid[:], "git", false, keyBlob, nil)},
 		{"userauth hostbound", UserAuthData(sid[:], "alice", true, keyBlob, hostBlob)},
 		{"unknown", []byte("definitely not ssh")},
+		{"pam sudo", PAMData(sid[:], PAMRequest{User: "alice", RequestingUser: "alice", Service: "sudo", Dir: "/home/alice",
+			Command: []string{"sudo", "systemctl", "restart", "nginx"}, Host: "web1", Time: 1798467600}, keyBlob)},
+		{"pam other service, no command", PAMData(sid[:], PAMRequest{User: "root", RequestingUser: "alice", Service: "su",
+			Host: "web1", Time: 1798467600}, keyBlob)},
+		{"pam truncated", PAMData(sid[:], PAMRequest{User: "alice", RequestingUser: "alice", Service: "sudo", Host: "web1"}, keyBlob)[:80]},
 		{"truncated userauth", UserAuthData(sid[:], "git", false, keyBlob, nil)[:60]},
 	}
 	f := sshVectorFile{

@@ -75,6 +75,50 @@
       }
     },
     {
+      "name": "pam sudo",
+      "data": "AAAAkgAAAGUAAAAgPzrx7Ou9FBCrQX7A0nu_y100Dhd64Vm1n8hibC39kXUAAAAFYWxpY2UAAAAFYWxpY2UAAAAEc3VkbwAAAAsvaG9tZS9hbGljZQAAAC0AAAAEAAAABHN1ZG8AAAAJc3lzdGVtY3RsAAAAB3Jlc3RhcnQAAAAFbmdpbngAAAAEd2ViMQAAAABrMnAQNgAAAAVhbGljZQAAABJwYW1fc3NoX2FnZW50X2F1dGgAAAAJcHVibGlja2V5AQAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQShqt0UiloET1MH6dTe_5vcepbTz3Nwz8jTx6YYeU_fBUsrHeyx8IZRBldM9GxW6ZZuuUpt419ot_2TKteZp2X0",
+      "expected": {
+        "kind": "pam",
+        "key": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBKGq3RSKWgRPUwfp1N7_m9x6ltPPc3DPyNPHphh5T98FSysd7LHwhlEGV0z0bFbplm65Sm3jX2i3_ZMq15mnZfQ",
+        "pam": {
+          "user": "alice",
+          "requesting_user": "alice",
+          "service": "sudo",
+          "dir": "/home/alice",
+          "command": [
+            "sudo",
+            "systemctl",
+            "restart",
+            "nginx"
+          ],
+          "host": "web1",
+          "time": 1798467600
+        }
+      }
+    },
+    {
+      "name": "pam other service, no command",
+      "data": "AAAAVwAAAGUAAAAgPzrx7Ou9FBCrQX7A0nu_y100Dhd64Vm1n8hibC39kXUAAAAEcm9vdAAAAAVhbGljZQAAAAJzdQAAAAAAAAAAAAAABHdlYjEAAAAAazJwEDYAAAAFYWxpY2UAAAAScGFtX3NzaF9hZ2VudF9hdXRoAAAACXB1YmxpY2tleQEAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAEEEoardFIpaBE9TB-nU3v-b3HqW089zcM_I08emGHlP3wVLKx3ssfCGUQZXTPRsVumWbrlKbeNfaLf9kyrXmadl9A",
+      "expected": {
+        "kind": "pam",
+        "key": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBKGq3RSKWgRPUwfp1N7_m9x6ltPPc3DPyNPHphh5T98FSysd7LHwhlEGV0z0bFbplm65Sm3jX2i3_ZMq15mnZfQ",
+        "pam": {
+          "user": "root",
+          "requesting_user": "alice",
+          "service": "su",
+          "host": "web1",
+          "time": 1798467600
+        }
+      }
+    },
+    {
+      "name": "pam truncated",
+      "data": "AAAAWgAAAGUAAAAgPzrx7Ou9FBCrQX7A0nu_y100Dhd64Vm1n8hibC39kXUAAAAFYWxpY2UAAAAFYWxpY2UAAAAEc3VkbwAAAAAAAAAAAAA",
+      "expected": {
+        "kind": "unknown"
+      }
+    },
+    {
       "name": "truncated userauth",
       "data": "AAAAID868ezrvRQQq0F-wNJ7v8tdNA4XeuFZtZ_IYmwt_ZF1MgAAAANnaXQAAAAOc3NoLWNvbm5lY3Rp",
       "expected": {
