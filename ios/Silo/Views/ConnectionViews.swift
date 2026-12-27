@@ -104,6 +104,7 @@ enum ConnectionText {
             return String(localized: "Direct: \(latency(rtt)) at \(endpoint.host ?? "")")
         case .unreachable: return String(localized: "Direct: not reachable")
         case .noEndpoints: return String(localized: "Direct: no Tailscale address")
+        case .off: return String(localized: "Direct: off in Settings")
         }
     }
 

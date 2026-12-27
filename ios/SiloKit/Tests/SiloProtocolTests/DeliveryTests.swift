@@ -6,7 +6,7 @@ import Testing
 /// Records requests and answers them from a per-URL table. Unknown URLs fail
 /// with a connection error, like an unreachable Tailscale peer.
 final class StubURLProtocol: URLProtocol {
-    enum Answer: Sendable { case status(Int), body(Int, Data), full(Int, Data, [String: String]), connectionError, hang }
+    enum Answer: Sendable { case status(Int), body(Int, Data), full(Int, Data, [String: String]), connectionError, hang, delayed(Double, Int) }
     struct State: Sendable {
         var answers: [String: Answer] = [:]
         var seen: [(url: String, timeout: TimeInterval, body: Data?)] = []
@@ -51,6 +51,10 @@ final class StubURLProtocol: URLProtocol {
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
                 guard let self else { return }
                 self.client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+            }
+        case let .delayed(seconds, code):
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [weak self] in
+                self?.respond(code, Data("{}".utf8))
             }
         case let .status(code):
             respond(code, Data("{}".utf8))
@@ -237,6 +241,103 @@ struct DeliveryTests {
     }
 }
 
+}
+
+extension StubbedNetworkTests {
+@Suite("Endpoints and relays at once (§6.2)")
+struct DeliveryRaceTests {
+    let env: Envelope = {
+        let a = SoftwareTransportIdentity.generate(), b = SoftwareTransportIdentity.generate()
+        return try! EnvelopeCrypto.seal(Data("{}".utf8), kind: .signResponse, id: "r", from: a, to: b.peer, now: 1)
+    }()
+    let both = DeliveryTarget(endpoints: [URL(string: "http://100.101.102.103:7465")!],
+                              relay: URL(string: "https://relay.example.dev")!, desktopID: "D")
+    let inbox = "http://100.101.102.103:7465/v1/inbox"
+    let relay = "https://relay.example.dev/v1/relay/D"
+
+    func client(headStart: Duration = .milliseconds(50), usesEndpoints: Bool = true) -> DeliveryClient {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [StubURLProtocol.self]
+        return DeliveryClient(session: URLSession(configuration: cfg), usesEndpoints: usesEndpoints, directHeadStart: headStart)
+    }
+
+    @Test func aSilentEndpointDoesNotHoldUpTheRelay() async throws {
+        StubURLProtocol.reset([inbox: .hang, relay: .status(202)])
+        let start = ContinuousClock.now
+        let out = try await client(headStart: .milliseconds(300)).deliver(env, to: both)
+        let elapsed = ContinuousClock.now - start
+        #expect(out.viaRelay)
+        #expect(elapsed >= .milliseconds(290) && elapsed < .milliseconds(1500), "took \(elapsed)")
+    }
+
+    @Test func anEndpointAnsweringInTimeKeepsTheRelayOut() async throws {
+        StubURLProtocol.reset([inbox: .delayed(0.05, 202), relay: .status(202)])
+        let out = try await client(headStart: .seconds(1)).deliver(env, to: both)
+        #expect(!out.viaRelay)
+        #expect(StubURLProtocol.seenURLs == [inbox])
+    }
+
+    @Test func aSlowEndpointStillWinsOverASlowerRelay() async throws {
+        StubURLProtocol.reset([inbox: .delayed(0.3, 202), relay: .hang])
+        #expect(try await client().deliver(env, to: both).viaRelay == false)
+        #expect(StubURLProtocol.seenURLs == [inbox, relay])
+    }
+
+    @Test(arguments: [404, 409]) func aDuplicateAnswerWaitsForTheRelay(status: Int) async throws {
+        StubURLProtocol.reset([inbox: .delayed(0.2, status), relay: .delayed(0.5, 202)])
+        #expect(try await client().deliver(env, to: both).viaRelay)
+    }
+
+    @Test(arguments: [404, 409]) func aDuplicateAnswerIsFinalWhenTheRelayFails(status: Int) async {
+        StubURLProtocol.reset([inbox: .delayed(0.2, status), relay: .delayed(0.4, 503)])
+        await #expect(throws: DeliveryError.rejected(status: status)) { try await client().deliver(env, to: both) }
+    }
+
+    @Test func anotherRejectionByTheDesktopIsFinalAtOnce() async {
+        StubURLProtocol.reset([inbox: .delayed(0.2, 410), relay: .hang])
+        let start = ContinuousClock.now
+        await #expect(throws: DeliveryError.rejected(status: 410)) { try await client().deliver(env, to: both) }
+        #expect(ContinuousClock.now - start < .milliseconds(1500))
+    }
+
+    @Test func aRelayRejectionWaitsForTheEndpoint() async throws {
+        StubURLProtocol.reset([inbox: .delayed(0.4, 202), relay: .status(400)])
+        #expect(try await client().deliver(env, to: both).viaRelay == false)
+        StubURLProtocol.reset([inbox: .delayed(0.4, 503), relay: .status(400)])
+        await #expect(throws: DeliveryError.rejected(status: 400)) { try await client().deliver(env, to: both) }
+    }
+
+    @Test func endpointsOffUsesTheRelayOnly() async throws {
+        StubURLProtocol.reset([inbox: .status(202), relay: .status(202)])
+        #expect(try await client(usesEndpoints: false).deliver(env, to: both).viaRelay)
+        #expect(StubURLProtocol.seenURLs == [relay])
+    }
+
+    @Test func endpointsOffStillServesADesktopWithoutARelay() async throws {
+        StubURLProtocol.reset([inbox: .status(202)])
+        let target = DeliveryTarget(endpoints: both.endpoints, relays: [], desktopID: "D")
+        #expect(try await client(usesEndpoints: false).deliver(env, to: target).viaRelay == false)
+    }
+
+    @Test func endpointsOffDoesNotAffectPairing() async throws {
+        StubURLProtocol.reset(["http://100.101.102.103:7465/v1/health": .body(200, Data(#"{"ok":true,"id":"D"}"#.utf8)),
+                               inbox: .status(200), relay: .status(202)])
+        let out = try await client(usesEndpoints: false).deliverPairConfirm(env, to: both)
+        #expect(out.status == 200 && !out.viaRelay)
+    }
+
+    @Test func endpointsOffFetchesFromTheStashOnly() async throws {
+        let desktop = SoftwareTransportIdentity.generate(), phone = SoftwareTransportIdentity.generate()
+        let id = "AAECAwQFBgcICQoLDA0ODw"
+        let request = try EnvelopeCrypto.seal(Data("{}".utf8), kind: .signRequest, id: id, from: desktop, to: phone.peer, now: 1)
+        let stash = "https://relay.example.dev/v1/relay/\(desktop.deviceID)/stash/\(id)"
+        StubURLProtocol.reset([stash: .body(200, try JSONEncoder().encode(request))])
+        let notice = FetchNotice(v: 1, from: desktop.deviceID, to: phone.deviceID, id: id, endpoints: [], relay: true)
+        let target = DeliveryTarget(endpoints: both.endpoints, relays: both.relays, desktopID: desktop.deviceID)
+        #expect(try await client(usesEndpoints: false).fetch(notice, from: target) == request)
+        #expect(StubURLProtocol.seenURLs == [stash])
+    }
+}
 }
 
 extension StubbedNetworkTests {

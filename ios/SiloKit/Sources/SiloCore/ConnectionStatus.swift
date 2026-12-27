@@ -14,6 +14,8 @@ public enum DirectStatus: Sendable, Equatable {
     case unreachable
     /// Paired without endpoints.
     case noEndpoints
+    /// Not checked: Tailscale is off in Settings and the desktop has a relay.
+    case off
 }
 
 /// Whether the desktop holds its WebSocket at a relay (v1.1
@@ -142,8 +144,9 @@ public enum ConnectionChecker {
     /// Checks confirmed desktops: each one's endpoints in order (desktops in
     /// parallel), each relay in use once (primaries and backups, §6.8), and each
     /// desktop's presence at each of its relays that answers. Offline, nothing is sent.
+    /// `usesTailscale` off skips the endpoints of desktops that have a relay.
     public static func check(desktops all: [DesktopRecord], network: NetworkKind, probe: ConnectionProbe,
-                             at: Date = Date()) async -> ConnectionSnapshot {
+                             usesTailscale: Bool = true, at: Date = Date()) async -> ConnectionSnapshot {
         let desktops = all.filter(\.isConfirmed)
         var relayOrder: [String] = []
         var relayURLs: [String: URL] = [:]
@@ -168,7 +171,7 @@ public enum ConnectionChecker {
             for d in desktops {
                 let relays = relayKeys(d).compactMap { key in relayURLs[key].map { ($0, relayUp[key] ?? false) } }
                 group.addTask {
-                    (d.id, await check(d, relays: relays, online: online, probe: probe))
+                    (d.id, await check(d, relays: relays, online: online, usesEndpoints: usesTailscale || relays.isEmpty, probe: probe))
                 }
             }
             for await (id, c) in group { result[id] = c }
@@ -184,11 +187,11 @@ public enum ConnectionChecker {
     }
 
     private static func check(_ d: DesktopRecord, relays: [(url: URL, up: Bool)], online: Bool,
-                              probe: ConnectionProbe) async -> DesktopConnection {
+                              usesEndpoints: Bool, probe: ConnectionProbe) async -> DesktopConnection {
         let endpoints = d.endpoints.filter { PairingInvite.isDesktopEndpoint($0) }.compactMap(URL.init(string:))
-        var direct: DirectStatus = endpoints.isEmpty ? .noEndpoints : .unreachable
+        var direct: DirectStatus = endpoints.isEmpty ? .noEndpoints : usesEndpoints ? .unreachable : .off
         var viaTailnet = false
-        if online {
+        if online, usesEndpoints {
             for e in endpoints {
                 if let latency = await probe.desktopHealth(e, d.id) {
                     direct = .reachable(endpoint: e, latency: latency)
@@ -203,6 +206,15 @@ public enum ConnectionChecker {
         }
         return DesktopConnection(direct: direct, viaTailnet: viaTailnet, relays: presences)
     }
+}
+
+/// "Connect over Tailscale" in Settings, in the app-group defaults because the
+/// notification extension delivers too. On until the user turns it off.
+public enum TailscaleSetting {
+    static let key = "usesTailscale"
+
+    public static func isOn(_ defaults: UserDefaults) -> Bool { defaults.object(forKey: key) as? Bool ?? true }
+    public static func set(_ on: Bool, in defaults: UserDefaults) { defaults.set(on, forKey: key) }
 }
 
 // MARK: last seen

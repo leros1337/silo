@@ -55,7 +55,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             try? container.savePendingNotice(notice, now: now)
             Task {
                 do {
-                    let client = DeliveryClient()
+                    let client = Self.deliveryClient()
                     // Relay URL from the paired-desktop record (incl. a user override), never from the notice.
                     let pending = try await processor.process(notice: notice) { n, t in
                         try await client.fetch(n, from: t)
@@ -104,12 +104,18 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         let ask = Self.describe(p, container: container)
         lock.withLock { described = ask }
         let signer = TimedSigner(identity: identity, keyStore: Self.timedKeyStore, container: container)
-        let client = DeliveryClient()
+        let client = Self.deliveryClient()
         guard let grant = await signer.sign(p, deliver: { try await client.deliver($0, to: $1) }) else {
             finish(ask)
             return
         }
         finishAutoSigned(grant, hosts: container.hostNames())
+    }
+
+    private static func deliveryClient() -> DeliveryClient {
+        let group = Bundle.main.object(forInfoDictionaryKey: "SiloAppGroup") as? String
+        let defaults = group.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+        return DeliveryClient(usesEndpoints: TailscaleSetting.isOn(defaults))
     }
 
     /// Only `timed` keys: the others aren't in a group this extension can read.

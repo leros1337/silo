@@ -52,6 +52,25 @@ struct ConnectionCheckerTests {
         #expect(s.checkedAt == at && s.network == .wifi)
     }
 
+    @Test func withTailscaleOffOnlyDesktopsWithoutARelayAreProbed() async {
+        let p = FakeProbes(.init(healthy: ["http://100.64.0.8:7465|B": .milliseconds(5)]))
+        let a = desktop("A", endpoints: ["http://100.64.0.9:7465"], relay: "https://relay.example.dev")
+        let b = desktop("B", endpoints: ["http://100.64.0.8:7465"], relay: nil)
+        let s = await ConnectionChecker.check(desktops: [a, b], network: .wifi, probe: p.probe, usesTailscale: false, at: at)
+        #expect(s.desktops["A"]?.direct == .off)
+        #expect(s.desktops["B"]?.isReachableDirectly == true)
+        #expect(p.calls.filter { $0.hasPrefix("health") } == ["health http://100.64.0.8:7465 B"])
+    }
+
+    @Test func tailscaleIsOnUntilTurnedOff() throws {
+        let suite = "silo.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(TailscaleSetting.isOn(defaults))
+        TailscaleSetting.set(false, in: defaults)
+        #expect(!TailscaleSetting.isOn(defaults))
+    }
+
     @Test func aDesktopThatDoesNotAnswerIsUnreachable() async {
         let p = FakeProbes()
         let a = desktop("A", endpoints: ["http://100.64.0.9:7465"], relay: nil)

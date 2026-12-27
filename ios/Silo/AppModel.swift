@@ -53,6 +53,13 @@ final class AppModel {
     /// The times the approval sheet offers for timed keys, in seconds.
     private(set) var timedChoices: [Int64] { didSet { defaults.set(timedChoices.map(Int.init), forKey: "timedChoices") } }
     var phoneName: String { didSet { defaults.set(phoneName, forKey: "phoneName") } }
+    var usesTailscale: Bool {
+        didSet {
+            TailscaleSetting.set(usesTailscale, in: defaults)
+            delivery.usesEndpoints = usesTailscale
+            Task { await refreshConnection() }
+        }
+    }
     /// Hex APNs token. Registered with relays only (§6.5), never sent to desktops.
     private(set) var apnsToken: String
 
@@ -64,7 +71,7 @@ final class AppModel {
     @ObservationIgnored let container = AppConfig.container
     @ObservationIgnored let keyStore: any SSHKeyStore
     @ObservationIgnored private var identity: (any TransportIdentity)?
-    @ObservationIgnored let delivery = DeliveryClient()
+    @ObservationIgnored private(set) var delivery: DeliveryClient
     @ObservationIgnored let authCache: AuthenticationContextCache
     @ObservationIgnored private let defaults: UserDefaults
     /// Background `silo_claim` pushes land here (§6.5 token reclaim).
@@ -81,6 +88,9 @@ final class AppModel {
         timedChoices = TimedApproval.choices((defaults.array(forKey: "timedChoices") as? [Int])?.map(Int64.init))
         phoneName = defaults.string(forKey: "phoneName") ?? UIDevice.current.name
         apnsToken = defaults.string(forKey: "apnsToken") ?? ""
+        let tailscale = TailscaleSetting.isOn(defaults)
+        usesTailscale = tailscale
+        delivery = DeliveryClient(usesEndpoints: tailscale)
         authCache = AuthenticationContextCache(reuseWindow: TimeInterval(reuse * 60))
         let backend = AppConfig.signingBackend
         usesSoftwareKeys = !backend.isHardwareBacked
@@ -168,7 +178,8 @@ final class AppModel {
         checkingConnection = true
         defer { checkingConnection = false }
         connection = await ConnectionChecker.check(desktops: container.desktops.load(), network: network,
-                                                   probe: .live(delivery: delivery, identity: identity))
+                                                   probe: .live(delivery: delivery, identity: identity),
+                                                   usesTailscale: usesTailscale)
         activity = container.activities()
     }
 

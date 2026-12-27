@@ -40,20 +40,28 @@ public enum DeliveryError: Error, Equatable, Sendable {
 }
 
 /// Sends envelopes phone → desktop (PROTOCOL.md §6): each endpoint in order with
-/// a 2 s timeout, then each relay in order (§6.8).
+/// a 2 s timeout, then each relay in order (§6.8). The relays start early when no
+/// endpoint has answered within `directHeadStart`.
 ///
 /// Fallback rules (§6.2, §6.8): a transport error, timeout or 5xx moves on to the
 /// next route. A 4xx is final — the desktop (or the relay in front of it) has
 /// given its verdict, and another route would deliver the same envelope to the
 /// same one — except a `429` from a relay that isn't the last: that relay is
-/// throttling, and the next one may succeed.
+/// throttling, and the next one may succeed. While both routes are under way, see
+/// `race`.
 public struct DeliveryClient: Sendable {
     public static let endpointTimeout: TimeInterval = 2
     public static let relayTimeout: TimeInterval = 10
 
+    /// Off: endpoints are skipped wherever a relay can be used instead. Pairing
+    /// ignores it: without a push grant, only a direct answer can confirm it.
+    public var usesEndpoints: Bool
+    let directHeadStart: Duration
     let session: URLSession
 
-    public init(session: URLSession? = nil) {
+    public init(session: URLSession? = nil, usesEndpoints: Bool = true, directHeadStart: Duration = .milliseconds(300)) {
+        self.usesEndpoints = usesEndpoints
+        self.directHeadStart = directHeadStart
         if let session {
             self.session = session
         } else {
@@ -69,22 +77,92 @@ public struct DeliveryClient: Sendable {
     public static let pairingTimeout: TimeInterval = 125
 
     public func deliver(_ envelope: Envelope, to target: DeliveryTarget) async throws(DeliveryError) -> DeliveryOutcome {
-        try await deliver(envelope, to: target, endpointTimeout: Self.endpointTimeout)
+        let body = try Self.encode(envelope)
+        let endpoints = endpoints(of: target)
+        if endpoints.isEmpty { return try await sendToRelays(body, target) }
+        if target.relays.isEmpty { return try await sendToEndpoints(body, endpoints, timeout: Self.endpointTimeout) }
+        return try await race(body, endpoints: endpoints, target: target).get()
     }
 
-    /// `endpointTimeout`: 2 s normally; `pairingTimeout` for the long-polled `pair_confirm`.
-    public func deliver(_ envelope: Envelope, to target: DeliveryTarget, endpointTimeout: TimeInterval) async throws(DeliveryError) -> DeliveryOutcome {
-        let body: Data
-        do { body = try JSONEncoder.silo.encode(envelope) } catch { throw .unreachable }
+    private func endpoints(of target: DeliveryTarget) -> [URL] {
+        usesEndpoints || target.relays.isEmpty ? target.endpoints : []
+    }
 
-        for endpoint in target.endpoints {
+    private static func encode(_ envelope: Envelope) throws(DeliveryError) -> Data {
+        do { return try JSONEncoder.silo.encode(envelope) } catch { throw .unreachable }
+    }
+
+    private enum RaceEvent: Sendable {
+        case direct(Result<DeliveryOutcome, DeliveryError>)
+        case relay(Result<DeliveryOutcome, DeliveryError>)
+        case headStartOver
+    }
+
+    /// §6.2: endpoints first; the relays join after `directHeadStart`, or at once
+    /// when the endpoints fail sooner. The first success wins. The desktop may get
+    /// the envelope twice and then answers the later copy with 404 or 409, so those
+    /// are not final while the relays are under way; its other 4xx are.
+    private func race(_ body: Data, endpoints: [URL], target: DeliveryTarget) async -> Result<DeliveryOutcome, DeliveryError> {
+        await withTaskGroup(of: RaceEvent.self) { group in
+            defer { group.cancelAll() }
+            group.addTask {
+                .direct(await Self.result { () throws(DeliveryError) in
+                    try await sendToEndpoints(body, endpoints, timeout: Self.endpointTimeout)
+                })
+            }
+            group.addTask {
+                try? await Task.sleep(for: directHeadStart)
+                return .headStartOver
+            }
+            var relaysStarted = false
+            var directError: DeliveryError?
+            var relayError: DeliveryError?
+            for await event in group {
+                switch event {
+                case .direct(.success(let outcome)), .relay(.success(let outcome)):
+                    return .success(outcome)
+                case .direct(.failure(let error)):
+                    if case .rejected(let status) = error, !relaysStarted || (status != 404 && status != 409) {
+                        return .failure(error)
+                    }
+                    directError = error
+                case .relay(.failure(let error)):
+                    relayError = error
+                case .headStartOver:
+                    break
+                }
+                if let directError, let relayError {
+                    if case .rejected = directError { return .failure(directError) }
+                    return .failure(relayError)
+                }
+                if !relaysStarted, !Task.isCancelled {
+                    relaysStarted = true
+                    group.addTask {
+                        .relay(await Self.result { () throws(DeliveryError) in try await sendToRelays(body, target) })
+                    }
+                }
+            }
+            return .failure(directError ?? .unreachable)
+        }
+    }
+
+    private static func result(_ send: () async throws(DeliveryError) -> DeliveryOutcome) async -> Result<DeliveryOutcome, DeliveryError> {
+        do { return .success(try await send()) } catch { return .failure(error) }
+    }
+
+    private func sendToEndpoints(_ body: Data, _ endpoints: [URL], timeout: TimeInterval) async throws(DeliveryError) -> DeliveryOutcome {
+        for endpoint in endpoints {
             let url = Self.appending(["v1", "inbox"], to: endpoint)
-            switch await post(body, to: url, timeout: endpointTimeout) {
+            switch await post(body, to: url, timeout: timeout) {
             case let status? where (200 ..< 300).contains(status): return DeliveryOutcome(url: url, status: status)
             case let status? where (400 ..< 500).contains(status): throw .rejected(status: status)
             default: continue
             }
         }
+        throw .unreachable
+    }
+
+    private func sendToRelays(_ body: Data, _ target: DeliveryTarget) async throws(DeliveryError) -> DeliveryOutcome {
         for (i, relay) in target.relays.enumerated() {
             let url = Self.appending(["v1", "relay", target.desktopID], to: relay)
             switch await post(body, to: url, timeout: Self.relayTimeout) {
@@ -103,18 +181,18 @@ public struct DeliveryClient: Sendable {
     /// decides on the computer). Dead or mismatching endpoints are skipped at
     /// once, so the relay fallback starts within ~2 s per dead endpoint.
     public func deliverPairConfirm(_ envelope: Envelope, to target: DeliveryTarget) async throws(DeliveryError) -> DeliveryOutcome {
+        let body = try Self.encode(envelope)
         for endpoint in target.endpoints where await isHealthy(endpoint, desktopID: target.desktopID) {
             // Deliver to this endpoint alone so a 5xx / transport error moves on to the next one.
-            let single = DeliveryTarget(endpoints: [endpoint], relays: [], desktopID: target.desktopID)
             do {
-                return try await deliver(envelope, to: single, endpointTimeout: Self.pairingTimeout)
+                return try await sendToEndpoints(body, [endpoint], timeout: Self.pairingTimeout)
             } catch .rejected(let status) {
                 throw .rejected(status: status)
             } catch {
                 continue
             }
         }
-        return try await deliver(envelope, to: DeliveryTarget(endpoints: [], relays: target.relays, desktopID: target.desktopID))
+        return try await sendToRelays(body, target)
     }
 
     /// `GET {endpoint}/v1/health` → 200 `{"ok":true,"id":"<desktop id>"}`.
@@ -153,7 +231,7 @@ public struct DeliveryClient: Sendable {
     public func fetch(_ notice: FetchNotice, from target: DeliveryTarget,
                       budget: Duration = fetchBudget) async throws(DeliveryError) -> Envelope {
         guard notice.v == 1, FetchNotice.isSafeID(notice.id), notice.from == target.desktopID else { throw .mismatch }
-        var candidates: [(url: URL, timeout: TimeInterval, stash: Bool)] = target.endpoints.map {
+        var candidates: [(url: URL, timeout: TimeInterval, stash: Bool)] = endpoints(of: target).map {
             (Self.appending(["v1", "outbox", notice.id], to: $0), Self.endpointTimeout, false)
         }
         for relay in target.relays {
