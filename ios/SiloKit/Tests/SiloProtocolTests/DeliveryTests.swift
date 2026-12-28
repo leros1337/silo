@@ -283,21 +283,21 @@ struct DeliveryRaceTests {
         #expect(StubURLProtocol.seenURLs == [inbox, relay])
     }
 
-    @Test(arguments: [404, 409]) func aDuplicateAnswerWaitsForTheRelay(status: Int) async throws {
-        StubURLProtocol.reset([inbox: .delayed(0.2, status), relay: .delayed(0.5, 202)])
+    @Test func aDuplicateAnswerWaitsForTheRelay() async throws {
+        StubURLProtocol.reset([inbox: .delayed(0.2, 409), relay: .delayed(0.5, 202)])
         #expect(try await client().deliver(env, to: both).viaRelay)
     }
 
-    @Test(arguments: [404, 409]) func aDuplicateAnswerIsFinalWhenTheRelayFails(status: Int) async {
-        StubURLProtocol.reset([inbox: .delayed(0.2, status), relay: .delayed(0.4, 503)])
-        await #expect(throws: DeliveryError.rejected(status: status)) { try await client().deliver(env, to: both) }
+    @Test func aDuplicateAnswerIsFinalWhenTheRelayFails() async {
+        StubURLProtocol.reset([inbox: .delayed(0.2, 409), relay: .delayed(0.4, 503)])
+        await #expect(throws: DeliveryError.rejected(status: 409)) { try await client().deliver(env, to: both) }
     }
 
-    @Test func anotherRejectionByTheDesktopIsFinalAtOnce() async {
-        StubURLProtocol.reset([inbox: .delayed(0.2, 410), relay: .hang])
-        let start = ContinuousClock.now
-        await #expect(throws: DeliveryError.rejected(status: 410)) { try await client().deliver(env, to: both) }
-        #expect(ContinuousClock.now - start < .milliseconds(1500))
+    /// 404: the desktop no longer waits. A second copy never gets it (that is 409),
+    /// so the relay's 202, which only means "passed on", must not hide it.
+    @Test(arguments: [404, 410]) func anotherRejectionByTheDesktopIsFinalAtOnce(status: Int) async {
+        StubURLProtocol.reset([inbox: .delayed(0.2, status), relay: .delayed(0.5, 202)])
+        await #expect(throws: DeliveryError.rejected(status: status)) { try await client().deliver(env, to: both) }
     }
 
     @Test func aRelayRejectionWaitsForTheEndpoint() async throws {
@@ -336,6 +336,21 @@ struct DeliveryRaceTests {
         let target = DeliveryTarget(endpoints: both.endpoints, relays: both.relays, desktopID: desktop.deviceID)
         #expect(try await client(usesEndpoints: false).fetch(notice, from: target) == request)
         #expect(StubURLProtocol.seenURLs == [stash])
+    }
+
+    /// A notice with `relay: false` (the stash failed) gives a target without relays:
+    /// the desktop is then the only source, whatever the setting.
+    @Test func endpointsOffStillFetchesWhatTheRelayDoesNotHave() async throws {
+        let desktop = SoftwareTransportIdentity.generate(), phone = SoftwareTransportIdentity.generate()
+        let id = "AAECAwQFBgcICQoLDA0ODw"
+        let request = try EnvelopeCrypto.seal(Data("{}".utf8), kind: .signRequest, id: id, from: desktop, to: phone.peer, now: 1)
+        let outbox = "http://100.101.102.103:7465/v1/outbox/\(id)"
+        StubURLProtocol.reset([outbox: .body(200, try JSONEncoder().encode(request))])
+        let notice = FetchNotice(v: 1, from: desktop.deviceID, to: phone.deviceID, id: id,
+                                 endpoints: both.endpoints.map(\.absoluteString), relay: false)
+        let target = DeliveryTarget(endpoints: both.endpoints, relays: [], desktopID: desktop.deviceID)
+        #expect(try await client(usesEndpoints: false).fetch(notice, from: target) == request)
+        #expect(StubURLProtocol.seenURLs == [outbox])
     }
 }
 }

@@ -685,9 +685,12 @@ Desktops must therefore use `5xx`/`503` for transient failures only.
 
 When both are available, the phone may start on the relays while an endpoint is
 still unanswered (the app does after 300 ms); the first `2xx` wins. The desktop may
-then receive the same envelope twice and must accept it only once. A `404` or `409`
-from an endpoint may mean that the relay's copy came first, so once the relays have
-been started the phone waits for their answer before treating it as a rejection.
+then receive the same envelope twice and must accept it only once. It checks for a
+repeat (§3.3) before anything else that depends on the request, so a later copy always
+gets `409`, never `404`. A `409` from an endpoint may therefore mean that the relay's
+copy came first: once the relays have been started, the phone waits for their answer
+before treating it as a rejection. Every other `4xx` stays final. Repeats are normal,
+so a desktop must not count `409` towards a lockout.
 The user can turn endpoints off; the phone then uses them only for pairing and for
 desktops without a relay.
 

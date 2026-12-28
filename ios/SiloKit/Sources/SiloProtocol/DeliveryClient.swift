@@ -100,8 +100,9 @@ public struct DeliveryClient: Sendable {
 
     /// §6.2: endpoints first; the relays join after `directHeadStart`, or at once
     /// when the endpoints fail sooner. The first success wins. The desktop may get
-    /// the envelope twice and then answers the later copy with 404 or 409, so those
-    /// are not final while the relays are under way; its other 4xx are.
+    /// the envelope twice and then answers the later copy with 409, so that is not
+    /// final while the relays are under way. Its other 4xx are, 404 included: it
+    /// checks for a repeat first, so 404 means that it no longer waits.
     private func race(_ body: Data, endpoints: [URL], target: DeliveryTarget) async -> Result<DeliveryOutcome, DeliveryError> {
         await withTaskGroup(of: RaceEvent.self) { group in
             defer { group.cancelAll() }
@@ -122,7 +123,7 @@ public struct DeliveryClient: Sendable {
                 case .direct(.success(let outcome)), .relay(.success(let outcome)):
                     return .success(outcome)
                 case .direct(.failure(let error)):
-                    if case .rejected(let status) = error, !relaysStarted || (status != 404 && status != 409) {
+                    if case .rejected(let status) = error, !relaysStarted || status != 409 {
                         return .failure(error)
                     }
                     directError = error
