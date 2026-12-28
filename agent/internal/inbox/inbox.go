@@ -115,10 +115,12 @@ func remoteIP(r *http.Request) string {
 	return host
 }
 
-// countsAsFailure: statuses that suggest a misbehaving or hostile sender.
+// countsAsFailure: statuses that suggest a misbehaving or hostile sender. Not
+// 409: the phone may send one envelope directly and through the relay (§6.2). A
+// repeat needs a valid signature to get that far, and does nothing.
 func countsAsFailure(code int) bool {
 	switch code {
-	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusConflict, http.StatusGone:
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusGone:
 		return true
 	}
 	return false
@@ -311,9 +313,12 @@ func (h *Handler) processRaw(raw []byte, out *procOut) (int, error) {
 	}
 	code, err := h.process(&env, out)
 	l := h.log().With("kind", env.Kind, "from", env.From, "id", env.ID, "status", code)
-	if err != nil {
+	switch {
+	case errors.Is(err, errReplay):
+		l.Info("inbox ignored a repeated envelope")
+	case err != nil:
 		l.Warn("inbox rejected envelope", "err", err)
-	} else {
+	default:
 		l.Info("inbox accepted envelope")
 	}
 	return code, err

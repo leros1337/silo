@@ -625,7 +625,8 @@ including OpenSSH files made by `ssh-keygen`) are in
   is not told yet (a future `sign_cancel` message).
 - **Inbox abuse limits:** per remote IP 10 requests/s (burst 20), checked
   before the body is read or any crypto runs. 10 rejected envelopes
-  (400/401/409/410) within a minute lock that IP out for 5 minutes. At most 32
+  (400/401/410) within a minute lock that IP out for 5 minutes. A repeat (409)
+  doesn't count: the phone may send one answer both ways. At most 32
   requests are in flight. All of these answer **503 with `Retry-After`**, never
   429, because a 4xx is final for the phone while a 5xx makes it fall back to
   the relay. Server timeouts: header 5 s, read 10 s, write 10 s, idle 60 s;

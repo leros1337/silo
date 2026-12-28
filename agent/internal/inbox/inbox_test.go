@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -536,6 +537,34 @@ func TestAuthFailureLockout(t *testing.T) {
 	c.add(5*time.Minute + time.Second)
 	if r := postRawResp(t, f.srv.URL, j(f.resp())); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("after lockout expiry: %d", r.StatusCode)
+	}
+}
+
+// The phone may send one answer directly and through the relay (§6.2), so a
+// second copy is normal: it is accepted once and never locks the phone out.
+func TestRepeatedEnvelopesDoNotLockOut(t *testing.T) {
+	f := newFixture(t)
+	c := &clock{t: f.now}
+	f.h.Limiter = ratelimit.NewLimiter(ratelimit.Config{Rate: 1000, Burst: 1000, Now: c.now})
+	f.pair()
+	var logs bytes.Buffer
+	f.h.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	for i := range 20 {
+		id := proto.RandomID()
+		f.broker.pending[id] = f.phone.ID()
+		env := f.sealFromPhone(proto.KindSignResponse, id, msg.SignResponse{Status: msg.StatusDenied})
+		if code, err := f.h.Process(context.Background(), j(env)); code != http.StatusAccepted {
+			t.Fatalf("answer %d through the relay: %d %v", i, code, err)
+		}
+		if code := f.post(env); code != http.StatusConflict {
+			t.Fatalf("direct copy of answer %d: %d", i, code)
+		}
+	}
+	if n := len(f.broker.delivered); n != 20 {
+		t.Fatalf("delivered %d answers, want 20", n)
+	}
+	if strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("repeated envelopes logged as warnings:\n%s", logs.String())
 	}
 }
 
